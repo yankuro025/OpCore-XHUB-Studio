@@ -975,6 +975,10 @@ function renderPciCosmetic() {
   document.getElementById("chk-pci-include").checked = !!pc.include_in_build;
   document.getElementById("chk-pci-separate").checked = !!pc.separate_ssdt;
   document.getElementById("chk-pci-only-unsupported").checked = !!pc.only_unsupported;
+  const chkAppleNvme = document.getElementById("chk-pci-apple-nvme");
+  if (chkAppleNvme) chkAppleNvme.checked = !!pc.apple_nvme;
+  const inpPrefix = document.getElementById("input-pci-brand-prefix");
+  if (inpPrefix && document.activeElement !== inpPrefix) inpPrefix.value = pc.brand_prefix || "";
 
   const devs = pc.devices || [];
   document.getElementById("pci-status-text").textContent = devs.length
@@ -1158,6 +1162,16 @@ document.getElementById("chk-pci-separate").addEventListener("change", async (ev
 });
 document.getElementById("chk-pci-only-unsupported").addEventListener("change", async (ev) => {
   await api("/api/pci-cosmetic/options", "POST", { only_unsupported: ev.target.checked });
+  await refreshState();
+});
+
+document.getElementById("chk-pci-apple-nvme").addEventListener("change", async (ev) => {
+  await api("/api/pci-cosmetic/options", "POST", { apple_nvme: ev.target.checked });
+  await refreshState();
+});
+
+document.getElementById("input-pci-brand-prefix").addEventListener("change", async (ev) => {
+  await api("/api/pci-cosmetic/options", "POST", { brand_prefix: ev.target.value });
   await refreshState();
 });
 

@@ -114,6 +114,8 @@ class UnifiedSession:
         self.pci_cosmetic_include_in_build: bool = True
         self.pci_cosmetic_separate_ssdt: bool = False
         self.pci_cosmetic_only_unsupported: bool = False
+        self.pci_cosmetic_brand_prefix: str = ""
+        self.pci_cosmetic_apple_nvme: bool = False
         self._loaded_acpi_dsl_cache: List[Tuple[str, str]] = []
 
         # Fn Brightness Keys Manual SSDT Studio state
@@ -1195,6 +1197,8 @@ class UnifiedSession:
             oem_id=self.unified_oem_id,
             table_id="PCICOSM",
             darwin_check=self.xhub_darwin_check,
+            brand_prefix=self.pci_cosmetic_brand_prefix,
+            apple_nvme_label=self.pci_cosmetic_apple_nvme,
         )
         return {
             "dsl": dsl_text or "",
@@ -1208,6 +1212,8 @@ class UnifiedSession:
             oem_id=self.unified_oem_id,
             table_id="PCICOSM",
             darwin_check=self.xhub_darwin_check,
+            brand_prefix=self.pci_cosmetic_brand_prefix,
+            apple_nvme_label=self.pci_cosmetic_apple_nvme,
         )
         if not dsl_text:
             raise xhub.UserError("No enabled conflict-free PCI cosmetic devices to emit.")
@@ -1239,6 +1245,8 @@ class UnifiedSession:
             "include_in_build": self.pci_cosmetic_include_in_build,
             "separate_ssdt": self.pci_cosmetic_separate_ssdt,
             "only_unsupported": self.pci_cosmetic_only_unsupported,
+            "brand_prefix": self.pci_cosmetic_brand_prefix,
+            "apple_nvme": self.pci_cosmetic_apple_nvme,
             "total_count": len(self.pci_cosmetic_devices),
             "enabled_count": ssdt_cnt + child_cnt + replace_cnt,
             "ssdt_count": ssdt_cnt,

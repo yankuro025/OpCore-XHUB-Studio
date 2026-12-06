@@ -1308,6 +1308,8 @@ def generate_pci_cosmetic_dsl(
     oem_id: str = "OCXH",
     table_id: str = "PCICOSM",
     darwin_check: str = "osi",
+    brand_prefix: str = "",
+    apple_nvme_label: bool = False,
 ) -> Tuple[Optional[str], List[PCICosmeticDevice], List[str]]:
     """
     Generate a clean, 100% Full-SSDT SSDT-PCICOSM.dsl with ZERO _DSM->XDSM renames:
@@ -1399,12 +1401,27 @@ def generate_pci_cosmetic_dsl(
     lines.append("")
 
     cond = "OSDW ()" if use_osdw else '_OSI ("Darwin")'
+    clean_prefix = _sanitize_asl_string(brand_prefix or "").strip()
+
+    def _apply_cosmetic_model(raw_model: str, dev_obj: PCICosmeticDevice) -> str:
+        is_nvme = (
+            (dev_obj.class_code >> 8) == 0x0108
+            or "nvme" in (dev_obj.device_type or "").lower()
+            or "non-volatile" in (dev_obj.device_type or "").lower()
+            or "nvme" in raw_model.lower()
+        )
+        if apple_nvme_label and is_nvme:
+            return "Apple SSD Controller"
+        if clean_prefix and not raw_model.lower().startswith(clean_prefix.lower()):
+            return _sanitize_asl_string(f"{clean_prefix} {raw_model}")
+        return raw_model
+
     for dev in included:
         if dev.injection_mode == "acpi_gpu_switch":
             continue  # Emitted grouped below
         slot = _sanitize_asl_string(dev.slot_name or "Built-In")
         dtype = _sanitize_asl_string(dev.device_type or "PCI Device")
-        model = _sanitize_asl_string(dev.name or "PCI Device")
+        model = _apply_cosmetic_model(_sanitize_asl_string(dev.name or "PCI Device"), dev)
         ven_str = f" [{dev.vendor_id:04X}:{dev.device_id:04X}]" if dev.vendor_id else ""
 
         if dev.injection_mode == "acpi_dsm":

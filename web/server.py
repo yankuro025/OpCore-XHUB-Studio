@@ -415,6 +415,10 @@ def make_handler(session: UnifiedSession):
                         session.pci_cosmetic_separate_ssdt = bool(body["separate_ssdt"])
                     if "only_unsupported" in body:
                         session.pci_cosmetic_only_unsupported = bool(body["only_unsupported"])
+                    if "brand_prefix" in body:
+                        session.pci_cosmetic_brand_prefix = str(body["brand_prefix"] or "").strip()[:40]
+                    if "apple_nvme" in body:
+                        session.pci_cosmetic_apple_nvme = bool(body["apple_nvme"])
                     self._send_json({"ok": True, "data": session.get_pci_cosmetic_state()})
 
                 elif path == "/api/pci-cosmetic/generate":

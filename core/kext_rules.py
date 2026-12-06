@@ -250,6 +250,15 @@ def enforce_kext_integrity(
         # On macOS <= 11, BlueToolFixup is not used
         _disable("BlueToolFixup")
 
+    # --- Step 3b: macOS 26 Tahoe (Darwin 25+) Audio Rule ---
+    # Apple removed AppleHDA in macOS 26 Tahoe; auto-enable SimpleHDA when AppleALC is active.
+    try:
+        major_darwin = int(str(target_version or "0").split(".")[0])
+    except ValueError:
+        major_darwin = 0
+    if major_darwin >= 25 and "AppleALC" in checked_set:
+        _enable("SimpleHDA")
+
     # --- Step 4: Global Sweep for Remaining Same-Type Conflicts (e.g. after auto-detect) ---
     for grp_members in EXCLUSIVE_GROUPS.values():
         active = [k.name for k in kexts if k.checked and k.name in grp_members]
