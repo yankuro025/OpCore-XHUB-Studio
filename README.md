@@ -107,7 +107,7 @@ Proyek ini dapat terwujud berkat kerja keras para developer dan kontributor open
 - **[5T33Z0 — XHUB-Mapper & OC-Little-Translated](https://github.com/5T33Z0/XHUB-Mapper)** — Engine USB Port Mapping kext-less (`SSDT-XHUB`) serta dokumentasi hotpatch ACPI berbahasa Inggris.
 - **[CorpNewt — SSDTTime & ProperTree](https://github.com/corpnewt/SSDTTime)** — Engine ACPI/DSDT analysis & SSDT hotpatch (`ACPIGuru`), `macrecovery`, dan inspirasi utilitas plist.
 - **[headkaze — Hackintool (`PCIDevice.swift`)](https://github.com/headkaze/Hackintool)** — Referensi logika PCI path, slot-name, class-code, dan ACPI cosmetic `_DSM` yang diporting ke `core/pci_cosmetic.py`.
-- **[andreszerocross](https://github.com/andreszerocross)** — Referensi sample patch `SSDT.aml` yang menjadi dasar analisis patch PCI cosmetic (`_DSM`) dan rename ACPI di `core/pci_cosmetic.py`.
+- **[andreszerocross](https://github.com/andreszerocross)** — Referensi sample patch SSDT yang menjadi dasar analisis patch PCI cosmetic (`_DSM`) dan rename ACPI di `core/pci_cosmetic.py`.
 - **[ic005k — OCAuxiliaryTools (OCAT)](https://github.com/ic005k/OCAuxiliaryTools)** — Inspirasi arsitektur validasi, migrasi skema, preset, dan manajemen ESP pada `core/ocat_engine.py`.
 - **[Intel ACPICA (`iASL`)](https://www.acpica.org/)** — Compiler & disassembler AML/ASL standar industri.
 
