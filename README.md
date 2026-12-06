@@ -30,6 +30,7 @@
 5. **Single-File Unified SSDT Merger (Tab 6 & Utility)**
    - Menggabungkan seluruh SSDT (`SSDT-EC`, `SSDT-PLUG`, `SSDT-RTCAWAC`, `SSDT-USBX`, `SSDT-PNLF`, `SSDT-XHUB`, `SSDT-PCICOSM`, `SSDT-BKEY`, dll.) menjadi **1 file tunggal `EFI/OC/ACPI/SSDT-UNIFIED.aml`** tanpa file SSDT terpecah.
 6. **Utility Tools Terintegrasi**
+   - **AppleALC Audio Studio** (`codec_dump.txt` analyzer, visualisasi routing SVG Hex+Dec, generator `PlatformsXX.xml`/`layoutXX.xml`/`PinConfig`/`alc-verb`, dan **AppleALC Slim Builder** khusus 1 codec + 1 Layout-ID).
    - **Fn Brightness SSDT Studio**, **macOS Downloader & USB Creator**, **OCAT Config Studio** (validasi `ocvalidate`, migrasi skema, mount/backup/deploy ESP), serta **UI Style Manager** (10 tema + 3 chrome).
 
 ---
@@ -104,7 +105,7 @@ Proyek ini dapat terwujud berkat kerja keras para developer dan kontributor open
 
 ### Engine & Core Tools
 - **[lzhoang2801 — OpCore-Simplify](https://github.com/lzhoang2801/OpCore-Simplify)** — Base engine pembuatan EFI OpenCore, Compatibility Checker, Hardware Customizer, Kext Maestro, Config Prodigy, dan Report Validator.
-- **[5T33Z0 — XHUB-Mapper & OC-Little-Translated](https://github.com/5T33Z0/XHUB-Mapper)** — Engine USB Port Mapping kext-less (`SSDT-XHUB`) serta dokumentasi hotpatch ACPI berbahasa Inggris.
+- **[5T33Z0 — XHUB-Mapper, OC-Little-Translated & AppleALC-Guides](https://github.com/5T33Z0/AppleALC-Guides)** — Engine USB Port Mapping kext-less (`SSDT-XHUB`), dokumentasi hotpatch ACPI, serta panduan & referensi `AppleALC Slim Builder` + `AppleALC_Layout-ID` untuk `core/applealc_studio.py`.
 - **[CorpNewt — SSDTTime & ProperTree](https://github.com/corpnewt/SSDTTime)** — Engine ACPI/DSDT analysis & SSDT hotpatch (`ACPIGuru`), `macrecovery`, dan inspirasi utilitas plist.
 - **[headkaze — Hackintool (`PCIDevice.swift`)](https://github.com/headkaze/Hackintool)** — Referensi logika PCI path, slot-name, class-code, dan ACPI cosmetic `_DSM` yang diporting ke `core/pci_cosmetic.py`.
 - **[andreszerocross](https://github.com/andreszerocross)** — Referensi sample patch `SSDT.aml` yang menjadi dasar analisis patch PCI cosmetic (`_DSM`) dan rename ACPI di `core/pci_cosmetic.py`.

@@ -223,6 +223,8 @@ def make_handler(session: UnifiedSession):
                     self._send_json({"ok": True, "data": session.get_brightness_state()})
                 elif path == "/api/brightness/preview":
                     self._send_json({"ok": True, "data": session.preview_brightness_ssdt()})
+                elif path == "/api/applealc/state":
+                    self._send_json({"ok": True, "data": session.applealc.get_state()})
                 elif path == "/api/ui-style":
                     self._send_json(session.get_ui_style())
                 elif path == "/api/health":
@@ -524,6 +526,43 @@ def make_handler(session: UnifiedSession):
                     res = session.export_acpidebug_helper(
                         methods=body.get("methods") or None,
                         output_dir=body.get("output_dir") or None,
+                    )
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/applealc/parse-dump":
+                    res = session.applealc.parse_dump(
+                        raw_text=body.get("raw_text") or None,
+                        file_path=body.get("file_path") or None,
+                        use_sample=bool(body.get("use_sample", False)),
+                    )
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/applealc/export-custom":
+                    res = session.applealc.export_custom_files(
+                        layout_id=int(body.get("layout_id", 99)),
+                        output_dir=body.get("output_dir") or None,
+                    )
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/applealc/lookup-codec":
+                    from core.applealc_studio import lookup_codec_layouts
+                    res = lookup_codec_layouts(str(body.get("query") or ""))
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/applealc/slim/scan-source":
+                    res = session.applealc.scan_applealc_source(str(body.get("source_dir") or ""))
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/applealc/slim/clone-source":
+                    res = session.applealc.clone_applealc_source(body.get("target_dir") or None)
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/applealc/slim/build":
+                    res = session.applealc.build_slim_applealc(
+                        codec_name=str(body["codec_name"]),
+                        layout_id=int(body["layout_id"]),
+                        source_dir=body.get("source_dir") or None,
+                        dry_run=bool(body.get("dry_run", False)),
                     )
                     self._send_json({"ok": True, "data": res})
 

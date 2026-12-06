@@ -1059,6 +1059,95 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
             self.assertTrue(st["smbios_model"])
             self.assertGreater(len(st["available_macos_versions"]), 0)
 
+    def test_applealc_audio_studio(self):
+        """AppleALC Audio Studio parses codec dumps, traces PathMaps, generates XML/SVG/PinConfig, and prunes Slim source."""
+        import plistlib as _plistlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            session = UnifiedSession(root_dir=tmp_root)
+
+            # 1. Parse built-in ALC256 sample dump & verify PathMaps, PinConfig verbs, SVG, alc-verb
+            st = session.applealc.parse_dump(use_sample=True)
+            d = st["parsed_dump"]
+            self.assertEqual(d["short_codec"], "ALC256")
+            self.assertEqual(d["vendor_id_hex"], "0x10ec0256")
+            self.assertGreaterEqual(len(d["output_paths"]), 2)
+            self.assertGreaterEqual(len(d["input_paths"]), 2)
+            self.assertIn("01470C02", d["pin_config_verbs"])  # EAPD verb on Speaker 0x14
+            self.assertIn("<svg ", d["svg"])
+            self.assertGreater(len(d["alc_verbs"]), 0)
+
+            # 2. Export custom Layout-ID 99 files & verify valid plist XML
+            exp = session.applealc.export_custom_files(layout_id=99)
+            out_dir = Path(exp["output_dir"])
+            for fname in ("Platforms99.xml", "layout99.xml", "PinConfig_entry.plist", "codec_dump_dec.txt", "codec_graph.svg"):
+                self.assertTrue((out_dir / fname).is_file(), f"Missing exported file: {fname}")
+            plat_plist = _plistlib.loads((out_dir / "Platforms99.xml").read_bytes())
+            self.assertEqual(plat_plist["PathMaps"][0]["PathMapID"], 99)
+            lay_plist = _plistlib.loads((out_dir / "layout99.xml").read_bytes())
+            self.assertEqual(lay_plist["LayoutID"], 99)
+
+            # 3. Mock AppleALC source tree -> scan & Slim Builder dry-run prune
+            mock_src = tmp_root / "AppleALC"
+            for cname, cid, lids in (("ALC256", 283902550, (11, 21)), ("ALC897", 283904151, (12,))):
+                cdir = mock_src / "Resources" / cname
+                cdir.mkdir(parents=True, exist_ok=True)
+                info = {
+                    "Vendor": "Realtek",
+                    "CodecID": cid,
+                    "Files": {
+                        "Layouts": [{"Id": lid, "Path": f"layout{lid}.xml.zlib", "Comment": f"Test layout {lid}"} for lid in lids],
+                        "Platforms": [{"Id": lid, "Path": f"Platforms{lid}.xml.zlib", "Comment": f"Plat {lid}"} for lid in lids],
+                    },
+                }
+                with (cdir / "Info.plist").open("wb") as f:
+                    _plistlib.dump(info, f)
+                for lid in lids:
+                    (cdir / f"layout{lid}.xml.zlib").write_bytes(b"dummy")
+                    (cdir / f"Platforms{lid}.xml.zlib").write_bytes(b"dummy")
+            pin_dir = mock_src / "Resources" / "PinConfigs.kext" / "Contents"
+            pin_dir.mkdir(parents=True, exist_ok=True)
+            pin_plist = {
+                "IOKitPersonalities": {
+                    "as.vit9696.AppleALC": {
+                        "HDAConfigDefault": [
+                            {"CodecID": 283902550, "LayoutID": 11, "ConfigData": b"\x01\x02"},
+                            {"CodecID": 283902550, "LayoutID": 21, "ConfigData": b"\x03\x04"},
+                            {"CodecID": 283904151, "LayoutID": 12, "ConfigData": b"\x05\x06"},
+                        ]
+                    }
+                }
+            }
+            with (pin_dir / "Info.plist").open("wb") as f:
+                _plistlib.dump(pin_plist, f)
+
+            scan_st = session.applealc.scan_applealc_source(str(mock_src))
+            self.assertEqual(len(scan_st["available_codecs"]), 2)
+            dry = session.applealc.build_slim_applealc("ALC256", 11, source_dir=str(mock_src), dry_run=True)
+            self.assertTrue(dry["ok"])
+            self.assertEqual(dry["removed_codecs"], 1)
+            self.assertEqual(dry["kept_pins"], 1)
+            self.assertEqual(dry["pruned_pins"], 2)
+
+            # 4. Verify HTTP API endpoints & UI tab presence
+            httpd = start_desktop_server(session, port=0, open_window=False)
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    html = r.read().decode("utf-8")
+                    self.assertIn('id="tab-applealc"', html)
+                    self.assertIn('id="btn-alc-slim-build"', html)
+                with opener.open(f"http://127.0.0.1:{port}/api/applealc/state", timeout=5) as r:
+                    api_st = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(api_st["ok"])
+                    self.assertEqual(api_st["data"]["parsed_dump"]["short_codec"], "ALC256")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

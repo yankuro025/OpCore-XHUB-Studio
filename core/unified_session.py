@@ -31,6 +31,7 @@ from Scripts import (
 )
 from Scripts.datasets import chipset_data, mac_model_data, os_data
 
+from core import applealc_studio
 from core import brightness_keys
 from core import macos_scanner
 from core import pci_cosmetic
@@ -119,9 +120,10 @@ class UnifiedSession:
         self.bkey_config: brightness_keys.BrightnessKeyConfig = brightness_keys.BrightnessKeyConfig()
         self.bkey_scan_info: Dict[str, Any] = brightness_keys.scan_dsdt_brightness_paths(())
 
-        # OCAuxiliaryTools (OCAT) native engine
+        # OCAuxiliaryTools (OCAT), MacRecovery & AppleALC Audio Studio engines
         self.ocat = OCATEngine(str(self.root_dir))
         self.macrecovery = MacRecoveryEngine(str(self.root_dir))
+        self.applealc = applealc_studio.AppleALCStudio(self.root_dir)
         default_plist = self.result_dir / "EFI" / "OC" / "config.plist"
         if default_plist.is_file():
             try:

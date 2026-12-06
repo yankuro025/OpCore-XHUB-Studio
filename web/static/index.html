@@ -68,6 +68,9 @@
         <button class="nav-item navlink nav-utility" data-tab="merger" title="Single-SSDT Merger">
           <span class="nav-badge">⚙</span><span class="nav-label">Single-SSDT Merger</span>
         </button>
+        <button class="nav-item navlink nav-utility" data-tab="applealc" title="AppleALC Audio Studio">
+          <span class="nav-badge">🔊</span><span class="nav-label">AppleALC Audio Studio</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer sidebar-logo-area">
@@ -982,6 +985,148 @@
         <div class="card">
           <h3>Live Activity Log</h3>
           <pre id="activity-log" class="code-box log-box"></pre>
+        </div>
+      </section>
+
+      <!-- UTILITY TAB: AppleALC Audio Studio (5T33Z0/AppleALC-Guides Full Integration) -->
+      <section class="tab-panel" id="tab-applealc">
+        <header class="panel-header">
+          <div>
+            <h2>AppleALC Audio Studio (Codec Analyzer, Layout-ID &amp; Slim Builder)</h2>
+            <p>Analisis <code>codec_dump.txt</code> (Linux / OpenCore), visualisasi routing <strong>SVG Hex+Dec</strong>, generate <code>PlatformsXX.xml</code> + <code>layoutXX.xml</code> + <code>PinConfig</code> + <code>alc-verb</code>, dan bangun <strong>Slim AppleALC.kext</strong> khusus 1 codec.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-alc-browse-dump">Browse codec_dump.txt</button>
+            <button class="btn btn-secondary" id="btn-alc-load-sample">Load Sample ALC256</button>
+            <button class="btn btn-primary" id="btn-alc-export-custom">Export Custom Layout Files</button>
+          </div>
+        </header>
+
+        <!-- 1. Codec Dump Input & Summary -->
+        <div class="card">
+          <h3>1. Codec Dump Analyzer (Linux <code>/proc/asound/card*/codec#*</code> atau OpenCore <code>Codec0.txt</code>)</h3>
+          <div class="input-row">
+            <input type="text" id="input-alc-dump-path" placeholder="Path ke codec_dump.txt (atau tempel isi dump di bawah)" />
+            <button class="btn btn-primary" id="btn-alc-parse-path">Analyze File</button>
+          </div>
+          <div style="margin-top:8px;">
+            <textarea id="textarea-alc-dump" rows="4" style="width:100%;font-family:ui-monospace,monospace;font-size:11.5px;padding:8px;border-radius:8px;" placeholder="Opsional: tempel langsung teks codec_dump.txt di sini lalu klik Analyze Pasted Dump..."></textarea>
+            <div class="header-actions" style="margin-top:6px;">
+              <button class="btn btn-sm btn-secondary" id="btn-alc-parse-text">Analyze Pasted Dump</button>
+              <span id="alc-dump-status" class="muted small">Belum ada codec dump dianalisis.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2. Visual SVG Routing Graph + PathMap Summary -->
+        <div class="card hidden" id="alc-analysis-card">
+          <div class="card-toolbar">
+            <h3 id="alc-codec-title">Codec Routing Schematic (Hex &amp; Decimal)</h3>
+            <span class="badge badge-info" id="alc-codec-meta"></span>
+          </div>
+          <div id="alc-svg-container" style="margin:10px 0;overflow-x:auto;"></div>
+
+          <div class="grid-2" style="margin-top:12px;">
+            <div class="ocat-preset-card">
+              <h4>Traced PathMaps (Decimal)</h4>
+              <div id="alc-pathmaps-box" class="small"></div>
+            </div>
+            <div class="ocat-preset-card">
+              <h4>PinConfig Verbs &amp; <code>alc-verb</code> Troubleshooter</h4>
+              <div class="small" style="margin-bottom:6px;"><strong>4-Byte PinConfig Verbs:</strong></div>
+              <pre id="alc-pinverbs-box" class="code-box" style="max-height:90px;font-size:11px;"></pre>
+              <div id="alc-verb-cmds" class="small" style="margin-top:8px;"></div>
+            </div>
+          </div>
+
+          <div class="table-wrap" style="margin-top:12px;">
+            <table class="port-table">
+              <thead>
+                <tr>
+                  <th>Node (Hex / Dec)</th>
+                  <th>Device &amp; Connectivity</th>
+                  <th>Location</th>
+                  <th>Pin Default</th>
+                  <th>EAPD</th>
+                  <th>Connections (Dec)</th>
+                </tr>
+              </thead>
+              <tbody id="alc-pins-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 3. Custom Layout-ID XML Generator -->
+        <div class="card hidden" id="alc-custom-card">
+          <div class="card-toolbar">
+            <h3>2. Custom Layout-ID Generator (<code>PlatformsXX.xml</code>, <code>layoutXX.xml</code>, <code>PinConfig</code>)</h3>
+            <div class="xhub-controls">
+              <label for="input-alc-layout-id" class="small"><strong>Layout-ID:</strong></label>
+              <input type="number" id="input-alc-layout-id" value="99" min="1" max="999" style="width:76px;" />
+              <select id="select-alc-preview-tab" class="compact-select">
+                <option value="platforms_xml">PlatformsXX.xml</option>
+                <option value="layout_xml">layoutXX.xml</option>
+                <option value="pinconfig_plist">PinConfig Entry (.plist)</option>
+                <option value="dec_dump">codec_dump_dec.txt</option>
+              </select>
+              <button class="btn btn-sm btn-primary" id="btn-alc-regen-export">Generate &amp; Export</button>
+            </div>
+          </div>
+          <pre id="alc-xml-preview" class="code-box" style="max-height:260px;"></pre>
+        </div>
+
+        <!-- 4. AppleALC Slim Builder -->
+        <div class="card">
+          <div class="card-toolbar">
+            <h3>3. AppleALC Slim Builder (Build <code>AppleALC.kext</code> Khusus 1 Codec + 1 Layout-ID)</h3>
+            <span class="badge badge-info" id="badge-alc-xcode">Checking Xcode...</span>
+          </div>
+          <p class="muted small">Menghapus seluruh ratusan codec/layout lain dari source <code>acidanthera/AppleALC</code> di workspace terisolasi lalu mengompilasi kext super ramping via <code>xcodebuild</code> (macOS).</p>
+          <div class="input-row">
+            <input type="text" id="input-alc-src-dir" placeholder="Path ke folder source acidanthera/AppleALC (atau klik Clone AppleALC Source)" />
+            <button class="btn btn-secondary" id="btn-alc-browse-src">Browse Source</button>
+            <button class="btn btn-secondary" id="btn-alc-scan-src">Scan Codecs</button>
+            <button class="btn btn-primary" id="btn-alc-clone-src">Clone AppleALC Source</button>
+          </div>
+          <div class="grid-3" style="margin-top:10px;">
+            <div class="form-group">
+              <label for="input-alc-codec-filter">Filter Codec</label>
+              <input type="text" id="input-alc-codec-filter" placeholder="e.g. ALC256, ALC897, CX20751" />
+            </div>
+            <div class="form-group">
+              <label for="select-alc-slim-codec">Pilih Codec</label>
+              <select id="select-alc-slim-codec" disabled>
+                <option value="">Scan / Clone AppleALC source dulu...</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="select-alc-slim-layout">Pilih Layout-ID</label>
+              <select id="select-alc-slim-layout" disabled>
+                <option value="">Pilih Codec dulu...</option>
+              </select>
+            </div>
+          </div>
+          <div class="header-actions" style="margin-top:8px;">
+            <button class="btn btn-secondary" id="btn-alc-slim-dryrun">Dry-Run Prune Test</button>
+            <button class="btn btn-primary" id="btn-alc-slim-build">Build Slim AppleALC.kext</button>
+            <span id="alc-slim-result" class="small muted"></span>
+          </div>
+        </div>
+
+        <!-- 5. Quick alcid Lookup & Alternative Audio Kexts -->
+        <div class="grid-2">
+          <div class="card">
+            <h3>4. Quick <code>alcid</code> Lookup Database</h3>
+            <div class="input-row">
+              <input type="text" id="input-alc-lookup" placeholder="Cari codec (e.g. 0256, 0897, 0236, 1220)..." />
+              <button class="btn btn-secondary" id="btn-alc-lookup">Search</button>
+            </div>
+            <div id="alc-lookup-results" class="small muted" style="margin-top:8px;">Masukkan nomor codec untuk melihat daftar Layout-ID resmi AppleALC.</div>
+          </div>
+          <div class="card">
+            <h3>5. Alternative &amp; Companion Audio Kexts</h3>
+            <div id="alc-alt-kexts-list" class="small"></div>
+          </div>
         </div>
       </section>
     </main>

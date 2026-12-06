@@ -2535,7 +2535,314 @@ document.getElementById("btn-bkey-export-dbg").addEventListener("click", async (
   }
 });
 
+// =========================================================================
+// AppleALC Audio Studio (Codec Analyzer, Layout-ID Generator & Slim Builder)
+// =========================================================================
+let appleAlcState = null;
+
+async function loadAppleAlcState() {
+  try {
+    const res = await api("/api/applealc/state");
+    appleAlcState = res.data;
+    renderAppleAlcStudio();
+  } catch (e) {
+    // Non-fatal on startup
+  }
+}
+
+function renderAppleAlcStudio() {
+  const st = appleAlcState;
+  if (!st) return;
+
+  const xBadge = document.getElementById("badge-alc-xcode");
+  if (xBadge) {
+    xBadge.textContent = st.xcodebuild_available
+      ? "xcodebuild: Ready (macOS)"
+      : "xcodebuild: macOS + Xcode required for compile";
+    xBadge.className = `badge ${st.xcodebuild_available ? "badge-success" : "badge-warn"}`;
+  }
+
+  const srcInput = document.getElementById("input-alc-src-dir");
+  if (srcInput && st.source_dir && document.activeElement !== srcInput) {
+    srcInput.value = st.source_dir;
+  }
+
+  // Render Alternative Audio Kexts
+  const altBox = document.getElementById("alc-alt-kexts-list");
+  if (altBox) {
+    altBox.innerHTML = (st.alt_audio_kexts || [])
+      .map(
+        (k) => `<div style="margin-bottom:8px;">
+          <strong><a href="${escapeHtml(k.repo)}" target="_blank" rel="noopener">${escapeHtml(k.name)}</a></strong>
+          <span class="muted">(${escapeHtml(k.codec)})</span><br/>
+          <span class="muted">${escapeHtml(k.notes)}</span>
+        </div>`
+      )
+      .join("");
+  }
+
+  // Render Codec Dump Analysis
+  const d = st.parsed_dump;
+  const analysisCard = document.getElementById("alc-analysis-card");
+  const customCard = document.getElementById("alc-custom-card");
+  const statusEl = document.getElementById("alc-dump-status");
+
+  if (d) {
+    statusEl.textContent = `Loaded: ${st.dump_source_label} • ${d.codec_name} (${d.vendor_id_hex}) • ${d.active_pin_count} active pins`;
+    analysisCard.classList.remove("hidden");
+    customCard.classList.remove("hidden");
+
+    document.getElementById("alc-codec-title").textContent = `${d.codec_name} — Routing Schematic (Hex & Decimal)`;
+    document.getElementById("alc-codec-meta").textContent =
+      `Vendor: ${d.vendor_id_hex} (dec ${d.vendor_id_dec}) • Subsys: ${d.subsystem_id_hex} • ${d.node_count} nodes`;
+    document.getElementById("alc-svg-container").innerHTML = d.svg || "";
+
+    const pmLines = [];
+    (d.output_paths || []).forEach((op) => {
+      pmLines.push(`<div><span class="badge badge-info">OUT</span> <strong>${escapeHtml(op.role)}</strong> (${escapeHtml(op.pin_hex)}): <code>${op.path_dec.join(" → ")}</code>${op.has_eapd ? " • <strong>EAPD</strong>" : ""}</div>`);
+    });
+    (d.input_paths || []).forEach((ip) => {
+      pmLines.push(`<div><span class="badge badge-warn">IN</span> <strong>${escapeHtml(ip.role)}</strong> (${escapeHtml(ip.pin_hex)}): <code>${ip.path_dec.join(" → ")}</code></div>`);
+    });
+    document.getElementById("alc-pathmaps-box").innerHTML = pmLines.length
+      ? pmLines.join("")
+      : `<span class="muted">Tidak ada jalur audio aktif terdeteksi.</span>`;
+
+    document.getElementById("alc-pinverbs-box").textContent = d.pin_config_verbs || "—";
+    document.getElementById("alc-verb-cmds").innerHTML = (d.alc_verbs || []).length
+      ? `<strong>Perintah <code>alc-verb</code>:</strong>` +
+        d.alc_verbs
+          .map((v) => `<div style="margin-top:4px;">${escapeHtml(v.purpose)}:<br/><code>${escapeHtml(v.command)}</code></div>`)
+          .join("")
+      : `<span class="muted">Tidak ada perintah EAPD/Jack Sense khusus.</span>`;
+
+    document.getElementById("alc-pins-tbody").innerHTML = (d.active_pins || [])
+      .map(
+        (p) => `<tr>
+          <td><code>${escapeHtml(p.nid_hex)}</code> (<strong>${p.nid_dec}</strong>)</td>
+          <td><strong>${escapeHtml(p.device)}</strong> • ${escapeHtml(p.connectivity)}</td>
+          <td>${escapeHtml(p.location)}</td>
+          <td><code>${escapeHtml(p.pin_default_hex)}</code></td>
+          <td>${p.has_eapd ? '<span class="badge badge-warn">EAPD</span>' : "—"}</td>
+          <td><code>${(p.connections_dec || []).join(", ") || "—"}</code></td>
+        </tr>`
+      )
+      .join("");
+
+    renderAppleAlcXmlPreview();
+  } else {
+    analysisCard.classList.add("hidden");
+    customCard.classList.add("hidden");
+  }
+
+  // Render Slim Builder Codec & Layout selectors
+  renderAppleAlcSlimSelectors();
+}
+
+function renderAppleAlcXmlPreview() {
+  const st = appleAlcState;
+  const box = document.getElementById("alc-xml-preview");
+  if (!st || !box) return;
+  const tab = document.getElementById("select-alc-preview-tab")?.value || "platforms_xml";
+  if (tab === "dec_dump") {
+    box.textContent = st.parsed_dump?.dec_dump || "";
+  } else {
+    box.textContent = (st.generated_files && st.generated_files[tab]) || "";
+  }
+}
+
+function renderAppleAlcSlimSelectors() {
+  const st = appleAlcState;
+  const codecs = st?.available_codecs || [];
+  const q = (document.getElementById("input-alc-codec-filter")?.value || "").trim().toLowerCase();
+  const filtered = codecs.filter((c) => !q || c.name.toLowerCase().includes(q) || c.vendor.toLowerCase().includes(q));
+  const cSel = document.getElementById("select-alc-slim-codec");
+  const lSel = document.getElementById("select-alc-slim-layout");
+  if (!cSel || !lSel) return;
+
+  const prevCodec = cSel.value;
+  cSel.disabled = filtered.length === 0;
+  cSel.innerHTML = filtered.length
+    ? filtered.map((c) => `<option value="${escapeHtml(c.name)}" ${c.name === prevCodec ? "selected" : ""}>${escapeHtml(c.name)} (${escapeHtml(c.vendor)} • ${c.layout_count} layouts)</option>`).join("")
+    : `<option value="">${codecs.length ? "Tidak ada codec cocok filter" : "Scan / Clone AppleALC source dulu..."}</option>`;
+
+  const chosen = filtered.find((c) => c.name === cSel.value) || filtered[0];
+  if (chosen && chosen.layouts?.length) {
+    lSel.disabled = false;
+    lSel.innerHTML = chosen.layouts
+      .map((l) => `<option value="${l.id}">Layout ${l.id} — ${escapeHtml(l.comment.slice(0, 72))}</option>`)
+      .join("");
+  } else {
+    lSel.disabled = true;
+    lSel.innerHTML = `<option value="">Pilih Codec dulu...</option>`;
+  }
+}
+
+document.getElementById("btn-alc-browse-dump").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      title: "Select Linux / OpenCore codec_dump.txt",
+      filetypes: [["Text / Dump Files", "*.txt *.dump"], ["All Files", "*.*"]],
+    });
+    if (res.path) {
+      document.getElementById("input-alc-dump-path").value = res.path;
+      const out = await api("/api/applealc/parse-dump", "POST", { file_path: res.path });
+      appleAlcState = out.data;
+      renderAppleAlcStudio();
+      showToast(`Codec dump dianalisis: ${appleAlcState.parsed_dump?.codec_name}`);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-alc-load-sample").addEventListener("click", async () => {
+  try {
+    const out = await api("/api/applealc/parse-dump", "POST", { use_sample: true });
+    appleAlcState = out.data;
+    renderAppleAlcStudio();
+    showToast("Sample Realtek ALC256 codec dump dimuat!");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-alc-parse-path").addEventListener("click", async () => {
+  const p = document.getElementById("input-alc-dump-path").value.trim();
+  if (!p) return showToast("Masukkan path codec_dump.txt terlebih dahulu.", true);
+  try {
+    const out = await api("/api/applealc/parse-dump", "POST", { file_path: p });
+    appleAlcState = out.data;
+    renderAppleAlcStudio();
+    showToast(`Codec dump dianalisis: ${appleAlcState.parsed_dump?.codec_name}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-alc-parse-text").addEventListener("click", async () => {
+  const txt = document.getElementById("textarea-alc-dump").value.trim();
+  if (!txt) return showToast("Tempel teks codec_dump.txt terlebih dahulu.", true);
+  try {
+    const out = await api("/api/applealc/parse-dump", "POST", { raw_text: txt });
+    appleAlcState = out.data;
+    renderAppleAlcStudio();
+    showToast(`Codec dump dianalisis: ${appleAlcState.parsed_dump?.codec_name}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("select-alc-preview-tab").addEventListener("change", renderAppleAlcXmlPreview);
+
+async function exportAppleAlcCustom() {
+  try {
+    const lid = Number(document.getElementById("input-alc-layout-id").value || 99);
+    const out = await api("/api/applealc/export-custom", "POST", { layout_id: lid });
+    appleAlcState = out.data.state;
+    renderAppleAlcStudio();
+    showToast(`Custom Layout ${lid} berhasil diekspor ke ${out.data.output_dir}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-alc-export-custom").addEventListener("click", exportAppleAlcCustom);
+document.getElementById("btn-alc-regen-export").addEventListener("click", exportAppleAlcCustom);
+
+document.getElementById("btn-alc-browse-src").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "folder",
+      title: "Select acidanthera/AppleALC Source Folder",
+    });
+    if (res.path) {
+      document.getElementById("input-alc-src-dir").value = res.path;
+      const out = await api("/api/applealc/slim/scan-source", "POST", { source_dir: res.path });
+      appleAlcState = out.data;
+      renderAppleAlcStudio();
+      showToast(`Ditemukan ${(appleAlcState.available_codecs || []).length} codec di AppleALC source!`);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-alc-scan-src").addEventListener("click", async () => {
+  const dir = document.getElementById("input-alc-src-dir").value.trim();
+  if (!dir) return showToast("Masukkan folder source AppleALC terlebih dahulu.", true);
+  try {
+    const out = await api("/api/applealc/slim/scan-source", "POST", { source_dir: dir });
+    appleAlcState = out.data;
+    renderAppleAlcStudio();
+    showToast(`Ditemukan ${(appleAlcState.available_codecs || []).length} codec di AppleALC source!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-alc-clone-src").addEventListener("click", async () => {
+  try {
+    showToast("Cloning acidanthera/AppleALC... harap tunggu.");
+    const out = await api("/api/applealc/slim/clone-source", "POST", {});
+    appleAlcState = out.data;
+    renderAppleAlcStudio();
+    showToast(`AppleALC source siap (${(appleAlcState.available_codecs || []).length} codec)!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("input-alc-codec-filter").addEventListener("input", renderAppleAlcSlimSelectors);
+document.getElementById("select-alc-slim-codec").addEventListener("change", renderAppleAlcSlimSelectors);
+
+async function runSlimAppleAlcBuild(dryRun) {
+  const codec = document.getElementById("select-alc-slim-codec").value;
+  const layoutId = Number(document.getElementById("select-alc-slim-layout").value || 0);
+  if (!codec || !layoutId) return showToast("Pilih Codec dan Layout-ID terlebih dahulu.", true);
+  const resEl = document.getElementById("alc-slim-result");
+  try {
+    showToast(dryRun ? `Dry-run prune ${codec} layout ${layoutId}...` : `Building Slim AppleALC-${codec}-layout${layoutId}.kext via xcodebuild...`);
+    const out = await api("/api/applealc/slim/build", "POST", {
+      codec_name: codec,
+      layout_id: layoutId,
+      source_dir: document.getElementById("input-alc-src-dir").value.trim() || undefined,
+      dry_run: dryRun,
+    });
+    const d = out.data;
+    resEl.textContent = dryRun
+      ? `Dry-Run OK: ${d.removed_codecs} codec dihapus, ${d.pruned_pins} PinConfig dihapus (${d.kept_pins} dipertahankan).`
+      : `Build OK: ${d.output_kext} (${d.removed_codecs} codec & ${d.pruned_pins} PinConfig dipangkas).`;
+    showToast(resEl.textContent);
+  } catch (e) {
+    resEl.textContent = `Error: ${e.message}`;
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-alc-slim-dryrun").addEventListener("click", () => runSlimAppleAlcBuild(true));
+document.getElementById("btn-alc-slim-build").addEventListener("click", () => runSlimAppleAlcBuild(false));
+
+document.getElementById("btn-alc-lookup").addEventListener("click", async () => {
+  const q = document.getElementById("input-alc-lookup").value.trim();
+  const box = document.getElementById("alc-lookup-results");
+  if (!q) return;
+  try {
+    const out = await api("/api/applealc/lookup-codec", "POST", { query: q });
+    const rows = out.data || [];
+    box.innerHTML = rows.length
+      ? rows
+          .map((r) => `<div style="margin-bottom:6px;"><strong>${escapeHtml(r.name)}</strong> (<code>${escapeHtml(r.id)}</code>): <code>${(r.layouts || []).join(", ")}</code></div>`)
+          .join("")
+      : `<span class="muted">Tidak ditemukan codec yang cocok dengan "${escapeHtml(q)}".</span>`;
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
 // Init
 refreshState();
 loadOcatState();
 loadMacRecoveryState();
+loadAppleAlcState();
