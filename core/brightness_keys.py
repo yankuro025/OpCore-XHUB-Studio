@@ -128,14 +128,21 @@ def scan_dsdt_brightness_paths(
                 body_head = xhub.own_text(node, raw_src)[:600]
 
                 if '"PNP0C09"' in body_head or leaf_u in ("EC0", "EC", "H_EC", "ECDV"):
-                    if node.path not in ec_paths:
+                    node_body = masked[node.open : node.close]
+                    sta_m = re.search(r"\bMethod\s*\(\s*_STA\b[^{]*\{([^}]{0,400})\}", node_body, re.I | re.S)
+                    is_disabled_ec = False
+                    if sta_m and not re.search(r"\b(If|Else|Switch)\b", sta_m.group(1), re.I):
+                        rets = re.findall(r"\bReturn\s*\(\s*([^)]+)\s*\)", sta_m.group(1), re.I)
+                        if rets and all(r.strip().upper() in ("ZERO", "0", "0X0", "0X00") for r in rets):
+                            is_disabled_ec = True
+                    if not is_disabled_ec and node.path not in ec_paths:
                         ec_paths.append(node.path)
 
                 if '"PNP0303"' in body_head or leaf_u in ("PS2K", "KBC0", "KBD0"):
                     if node.path not in ps2k_paths:
                         ps2k_paths.append(node.path)
 
-                if leaf_u in ("IGPU", "GFX0", "VID") and node.path.count(".") >= 2:
+                if leaf_u in ("IGPU", "GFX0", "VID", "VGA") and node.path.count(".") >= 2:
                     if node.path not in igpu_paths:
                         igpu_paths.append(node.path)
 

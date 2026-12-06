@@ -2410,6 +2410,31 @@ async function _saveBrightnessForm(extraOverrides = {}) {
   if (el) el.addEventListener("change", () => _saveBrightnessForm());
 });
 
+document.getElementById("btn-bkey-load-dsdt").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      multiple: true,
+      title: "Select DSDT / SSDT File(s) (.aml or .dsl) for Fn Brightness Scan",
+      filetypes: [
+        ["ACPI / DSDT Files", "*.aml *.dsl"],
+        ["AML Binary", "*.aml"],
+        ["DSL Source", "*.dsl"],
+        ["All Files", "*.*"],
+      ],
+    });
+    const picked = (res.paths && res.paths.length) ? res.paths : (res.path ? [res.path] : []);
+    if (picked.length) {
+      await api("/api/xhub/load-acpi", "POST", { paths: picked, allow_no_usb: true });
+      await refreshState();
+      const cnt = (appState?.brightness_keys?.scan?.candidates || []).length;
+      showToast(`DSDT berhasil dimuat & dipindai (${cnt} kandidat Fn Brightness ditemukan).`);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
 document.getElementById("btn-bkey-scan-dsdt").addEventListener("click", async () => {
   try {
     const res = await api("/api/brightness/scan-dsdt", "POST", {});
