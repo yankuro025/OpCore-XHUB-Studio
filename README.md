@@ -1,5 +1,9 @@
 # OpCore XHUB Studio
 
+[![License](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-green.svg)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey.svg)](#panduan-pakai)
+
 **OpCore XHUB Studio** adalah aplikasi standalone terpadu (Desktop Web UI + CLI/TUI, 100% Python stdlib tanpa dependency eksternal) yang menggabungkan pembuatan OpenCore EFI otomatis, **XHUB USB Port Mapper (kext-less)**, **AST DSDT Auto-Analyzer**, **Live macOS & Windows Hardware Scanner**, **PCI Cosmetic SSDT**, **Fn Brightness SSDT Studio**, **macOS Recovery Downloader & USB Creator**, **OCAT Config Studio**, dan **Single-File Unified SSDT Merger** menjadi **1 aplikasi utuh**.
 
 ---
