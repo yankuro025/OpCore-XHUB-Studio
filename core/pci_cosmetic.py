@@ -116,6 +116,8 @@ class PCICosmeticDevice:
     conflict_reason: str = ""
     injection_mode: str = "acpi_dsm"  # "acpi_dsm" | "acpi_replace" | "acpi_child" | "acpi_new" | "acpi_xhci_dsm" | "acpi_gpu_switch" | "blocked"
     target_device_name: str = ""  # Replacement/Child/New device name (e.g. HDEF/IMEI/SSD0/SRAM/SPIC/PLMT/GFX0/HDAU)
+    layout_id: Optional[int] = None  # Optional Audio layout-id (e.g. 1, 11, 12, 66) injected in _DSM
+    spoof_device_id: str = ""  # Optional 16-bit PCI device-id hex (e.g. "43A0") injected in _DSM
 
     @property
     def can_enable(self) -> bool:
@@ -1197,8 +1199,48 @@ def scan_windows_pci_devices(
 # SSDT-PCICOSM ASL Generator
 # ---------------------------------------------------------------------------
 
-def _render_dsm_block(cond: str, slot: str, dtype: str, model: str, indent: str = "        ") -> List[str]:
-    return [
+def _parse_spoof_device_id(raw: str) -> Optional[int]:
+    """Parse a 16-bit PCI device-id like '43A0', '0x43A0', or '14E4-43A0' -> 0x43A0."""
+    s = (raw or "").strip().upper()
+    if not s:
+        return None
+    if "-" in s:
+        s = s.split("-")[-1].strip()
+    elif ":" in s:
+        s = s.split(":")[-1].strip()
+    s = s.removeprefix("0X")
+    if not re.fullmatch(r"[0-9A-F]{1,4}", s):
+        return None
+    return int(s, 16)
+
+
+def _u32_le_bytes_asl(val: int) -> str:
+    b = int(val & 0xFFFFFFFF).to_bytes(4, "little")
+    return ", ".join(f"0x{x:02X}" for x in b)
+
+
+def _render_dsm_block(
+    cond: str,
+    slot: str,
+    dtype: str,
+    model: str,
+    indent: str = "        ",
+    layout_id: Optional[int] = None,
+    spoof_device_id: str = "",
+) -> List[str]:
+    entries: List[Tuple[str, List[str]]] = [
+        ("AAPL,slot-name", [f'"{slot}"']),
+        ("device_type", [f'"{dtype}"']),
+        ("model", [f'"{model}"']),
+    ]
+    if layout_id is not None and int(layout_id) > 0:
+        entries.append(("layout-id", [_u32_le_bytes_asl(int(layout_id))]))
+    dev_id_int = _parse_spoof_device_id(spoof_device_id)
+    if dev_id_int is not None:
+        entries.append(("device-id", [_u32_le_bytes_asl(dev_id_int)]))
+
+    pkg_cnt = len(entries) * 2
+    out = [
         f"{indent}Method (_DSM, 4, NotSerialized)",
         f"{indent}{{",
         f"{indent}    If ({cond})",
@@ -1213,30 +1255,28 @@ def _render_dsm_block(cond: str, slot: str, dtype: str, model: str, indent: str 
         f"{indent}                }})",
         f"{indent}            }}",
         "",
-        f"{indent}            Return (Package (0x06)",
+        f"{indent}            Return (Package (0x{pkg_cnt:02X})",
         f"{indent}            {{",
-        f'{indent}                "AAPL,slot-name",',
-        f"{indent}                Buffer ()",
-        f"{indent}                {{",
-        f'{indent}                    "{slot}"',
-        f"{indent}                }},",
-        f'{indent}                "device_type",',
-        f"{indent}                Buffer ()",
-        f"{indent}                {{",
-        f'{indent}                    "{dtype}"',
-        f"{indent}                }},",
-        f'{indent}                "model",',
-        f"{indent}                Buffer ()",
-        f"{indent}                {{",
-        f'{indent}                    "{model}"',
-        f"{indent}                }}",
+    ]
+    for idx_e, (kname, buf_lines) in enumerate(entries):
+        is_last = idx_e == len(entries) - 1
+        buf_hdr = "Buffer (0x04)" if kname in ("layout-id", "device-id") else "Buffer ()"
+        comma = "" if is_last else ","
+        out.append(f'{indent}                "{kname}",')
+        out.append(f"{indent}                {buf_hdr}")
+        out.append(f"{indent}                {{")
+        for bl in buf_lines:
+            out.append(f"{indent}                    {bl}")
+        out.append(f"{indent}                }}{comma}")
+    out.extend([
         f"{indent}            }})",
         f"{indent}        }}",
         f"{indent}    }}",
         "",
         f"{indent}    Return (Zero)",
         f"{indent}}}",
-    ]
+    ])
+    return out
 
 
 def _render_darwin_sta(cond: str, darwin_ret: str, other_ret: str, indent: str = "            ") -> List[str]:
@@ -1365,7 +1405,12 @@ def generate_pci_cosmetic_dsl(
                 f"    Scope ({dev.acpi_path})",
                 "    {",
             ])
-            lines.extend(_render_dsm_block(cond, slot, dtype, model, indent="        "))
+            lines.extend(
+                _render_dsm_block(
+                    cond, slot, dtype, model, indent="        ",
+                    layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                )
+            )
             lines.extend(["    }", ""])
 
         elif dev.injection_mode == "acpi_xhci_dsm":
@@ -1413,7 +1458,12 @@ def generate_pci_cosmetic_dsl(
             ])
             lines.extend(_render_darwin_sta(cond, "0x0F", "Zero", indent="            "))
             lines.append("")
-            lines.extend(_render_dsm_block(cond, slot, dtype, model, indent="            "))
+            lines.extend(
+                _render_dsm_block(
+                    cond, slot, dtype, model, indent="            ",
+                    layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                )
+            )
             lines.extend(["        }", "    }", ""])
 
         elif dev.injection_mode == "acpi_new":
@@ -1430,7 +1480,12 @@ def generate_pci_cosmetic_dsl(
             ])
             lines.extend(_render_darwin_sta(cond, "0x0F", "Zero", indent="            "))
             lines.append("")
-            lines.extend(_render_dsm_block(cond, slot, dtype, model, indent="            "))
+            lines.extend(
+                _render_dsm_block(
+                    cond, slot, dtype, model, indent="            ",
+                    layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                )
+            )
             lines.extend(["        }", "    }", ""])
 
         elif dev.injection_mode == "acpi_replace":
@@ -1454,7 +1509,12 @@ def generate_pci_cosmetic_dsl(
             ])
             lines.extend(_render_darwin_sta(cond, "0x0F", "Zero", indent="            "))
             lines.append("")
-            lines.extend(_render_dsm_block(cond, slot, dtype, model, indent="            "))
+            lines.extend(
+                _render_dsm_block(
+                    cond, slot, dtype, model, indent="            ",
+                    layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                )
+            )
             lines.extend(["        }", "    }", ""])
 
     # Emit grouped GPU PCIe Switch devices (e.g. PEG1.PEGP -> BRG0 -> GFX0 + HDAU, or AMD GPP8 -> BRG0 -> BRG1 -> GFX0 + HDAU)
@@ -1488,7 +1548,12 @@ def generate_pci_cosmetic_dsl(
             ])
             lines.extend(_render_darwin_sta(cond, "0x0F", "Zero", indent=ind + "    "))
             lines.append("")
-            lines.extend(_render_dsm_block(cond, slot, dtype, model, indent=ind + "    "))
+            lines.extend(
+                _render_dsm_block(
+                    cond, slot, dtype, model, indent=ind + "    ",
+                    layout_id=d.layout_id, spoof_device_id=d.spoof_device_id,
+                )
+            )
             lines.append(f"{ind}}}")
         for _ in reversed(brg_chain):
             ind = ind[:-4]

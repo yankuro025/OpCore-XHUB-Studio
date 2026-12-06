@@ -1170,6 +1170,11 @@ class UnifiedSession:
             dev.device_type = str(updates["device_type"]).strip()
         if "slot_name" in updates and str(updates["slot_name"]).strip():
             dev.slot_name = str(updates["slot_name"]).strip()
+        if "layout_id" in updates:
+            raw_lid = str(updates["layout_id"] if updates["layout_id"] is not None else "").strip()
+            dev.layout_id = int(raw_lid) if raw_lid.isdigit() and int(raw_lid) > 0 else None
+        if "spoof_device_id" in updates:
+            dev.spoof_device_id = str(updates["spoof_device_id"] or "").strip().upper()
         return self.get_pci_cosmetic_state()
 
     def enable_all_pci_cosmetic(self, enabled: bool = True) -> Dict[str, Any]:

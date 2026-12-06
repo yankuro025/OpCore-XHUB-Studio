@@ -983,7 +983,7 @@ function renderPciCosmetic() {
 
   const tbody = document.getElementById("pci-devices-tbody");
   if (!devs.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="muted center">Load file DSDT (.aml / .dsl) atau Report.json untuk menampilkan perangkat PCI.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="muted center">Load file DSDT (.aml / .dsl) atau Report.json untuk menampilkan perangkat PCI.</td></tr>`;
     return;
   }
 
@@ -1014,6 +1014,10 @@ function renderPciCosmetic() {
           <td><input type="text" data-pci-name="${idx}" value="${escapeHtml(d.name || "")}" /></td>
           <td><input type="text" data-pci-type="${idx}" value="${escapeHtml(d.device_type || "")}" /></td>
           <td><input type="text" data-pci-slot="${idx}" value="${escapeHtml(d.slot_name || "")}" /></td>
+          <td style="white-space:nowrap;">
+            <input type="number" data-pci-layout="${idx}" value="${d.layout_id != null ? d.layout_id : ""}" placeholder="layout" min="1" max="999" style="width:66px;" title="Audio layout-id (e.g. 11, 12, 66)" />
+            <input type="text" data-pci-devid="${idx}" value="${escapeHtml(d.spoof_device_id || "")}" placeholder="dev-id" maxlength="9" style="width:74px;" title="PCI device-id hex (e.g. 43A0)" />
+          </td>
           <td>${badge}${d.conflict_reason ? `<br/><small class="muted">${escapeHtml(d.conflict_reason)}</small>` : ""}</td>
         </tr>`;
     })
@@ -1030,6 +1034,12 @@ function renderPciCosmetic() {
   });
   tbody.querySelectorAll("input[data-pci-slot]").forEach((el) => {
     el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciSlot), { slot_name: el.value }));
+  });
+  tbody.querySelectorAll("input[data-pci-layout]").forEach((el) => {
+    el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciLayout), { layout_id: el.value }));
+  });
+  tbody.querySelectorAll("input[data-pci-devid]").forEach((el) => {
+    el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciDevid), { spoof_device_id: el.value }));
   });
 }
 
