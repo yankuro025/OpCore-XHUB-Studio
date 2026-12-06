@@ -126,4 +126,11 @@ Proyek ini dapat terwujud berkat kerja keras para developer dan kontributor open
 
 ---
 
+## Lisensi
+
+Proyek ini dirilis di bawah lisensi **[BSD 3-Clause License](LICENSE)** agar 100% kompatibel dengan seluruh proyek upstream yang menjadi basisnya:
+- `OpCore-Simplify` (lzhoang2801) — **BSD-3-Clause**
+- `XHUB-Mapper` (5T33Z0) — **MIT**
+- `SSDTTime` (CorpNewt) — **MIT**
+
 > **Disclaimer:** Proyek ini ditujukan untuk edukasi dan kemudahan konfigurasi OpenCore EFI. Selalu backup EFI Anda sebelum melakukan perubahan pada partisi ESP.
