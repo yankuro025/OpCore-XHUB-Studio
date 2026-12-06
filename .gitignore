@@ -1,0 +1,28 @@
+# macOS metadata & AppleDouble files
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Local runtime outputs, downloads, personal dumps & EFI backups
+Results/
+Saved/
+SysReport/
+EFI/
+OCK_Files/
+GoldenGate-AMD-X6000-dsce/
+ports.json
+Map USB.txt
+acpidump.exe
+
+# Local personal helper scripts (keep OpCore-XHUB.command tracked!)
+*.command
+!OpCore-XHUB.command
+GOLDEN-GATE-HANDOFF-NEXT.md

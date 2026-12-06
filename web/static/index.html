@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpCore XHUB Studio — Unified Hackintosh EFI &amp; ACPI USB Mapper</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="shell app-shell" id="app-shell">
+    <!-- Floating Glass Topbar -->
+    <header class="topbar" aria-label="Studio Topbar">
+      <div class="topbar-left">
+        <button type="button" class="btn btn-sm topbar-icon-btn" id="btn-toggle-sidebar" title="Minimize / Expand Sidebar" aria-label="Toggle Sidebar">☰</button>
+        <div class="brand-inline">
+          <div class="brand-icon">OX</div>
+          <div class="brand-text">
+            <h1 class="brand-title">OpCore XHUB</h1>
+            <span class="subtitle">Unified EFI + Single-SSDT Studio</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="topbar-pills">
+          <span class="status-pill" id="pill-report">Report: Not loaded</span>
+          <span class="status-pill" id="pill-xhub">XHUB: Not loaded</span>
+          <span class="status-pill accent" id="pill-ssdt">Output: 1 Unified SSDT</span>
+        </div>
+        <button type="button" class="btn btn-sm" id="btn-quick-mode" title="Ganti Terang / Gelap">🌓 Mode</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-open-style-manager" title="Buka UI Style Manager">🎨 Style</button>
+      </div>
+    </header>
+
+    <div class="workspace-frame layout">
+    <!-- Collapsible Floating Sidebar -->
+    <aside class="sidebar" aria-label="Main Navigation">
+      <nav class="nav-list">
+        <div class="nav-group">Workflow EFI</div>
+        <button class="nav-item navlink active" data-tab="hardware" aria-current="page" title="Hardware &amp; macOS">
+          <span class="nav-badge">1</span><span class="nav-label">Hardware &amp; macOS</span>
+        </button>
+        <button class="nav-item navlink" data-tab="acpi" title="ACPI Patches">
+          <span class="nav-badge">2</span><span class="nav-label">ACPI Patches</span>
+        </button>
+        <button class="nav-item navlink" data-tab="kexts" title="Kexts">
+          <span class="nav-badge">3</span><span class="nav-label">Kexts</span>
+        </button>
+        <button class="nav-item navlink" data-tab="xhub" title="XHUB USB Mapper">
+          <span class="nav-badge">4</span><span class="nav-label">XHUB USB Mapper</span>
+        </button>
+        <button class="nav-item navlink" data-tab="pcicosm" title="PCI Cosmetic SSDT">
+          <span class="nav-badge">5</span><span class="nav-label">PCI Cosmetic SSDT</span>
+        </button>
+        <button class="nav-item navlink nav-primary" data-tab="build" title="Build Unified EFI">
+          <span class="nav-badge">6</span><span class="nav-label">Build Unified EFI</span>
+        </button>
+
+        <div class="nav-group">Utility Tools</div>
+        <button class="nav-item navlink nav-utility" data-tab="brightness" title="Fn Brightness SSDT">
+          <span class="nav-badge">☀</span><span class="nav-label">Fn Brightness SSDT</span>
+        </button>
+        <button class="nav-item navlink nav-utility" data-tab="macrecovery" title="macOS Downloader &amp; USB">
+          <span class="nav-badge">🍎</span><span class="nav-label">macOS Downloader &amp; USB</span>
+        </button>
+        <button class="nav-item navlink nav-utility" data-tab="ocat" title="OCAT Config Studio">
+          <span class="nav-badge">🛠</span><span class="nav-label">OCAT Config Studio</span>
+        </button>
+        <button class="nav-item navlink nav-utility" data-tab="merger" title="Single-SSDT Merger">
+          <span class="nav-badge">⚙</span><span class="nav-label">Single-SSDT Merger</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer sidebar-logo-area">
+        <div class="status-pill" id="pill-uistyle">Style: Klasik</div>
+        <button type="button" class="btn btn-sm sm-sidebar-btn" id="btn-sidebar-style-manager">🎨 Customize Style</button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-content main">
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- TAB 1: Hardware & macOS -->
+      <section class="tab-panel active" id="tab-hardware">
+        <header class="panel-header">
+          <div>
+            <h2>Hardware Report &amp; Target macOS</h2>
+            <p><strong>1× Load untuk semua:</strong> Memuat <code>Report.json</code>, file <code>DSDT/SSDT (.aml / .dsl)</code>, atau folder <code>ACPI</code> otomatis mengisi <strong>OpCore + XHUB USB + PCI Cosmetic</strong> sekaligus.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-export-report">Export Hardware Report (Windows)</button>
+            <button class="btn btn-secondary" id="btn-browse-report">Browse Report.json</button>
+            <button class="btn btn-secondary" id="btn-browse-acpi-file">Browse .aml / .dsl</button>
+            <button class="btn btn-secondary" id="btn-browse-acpi-shared">Load ACPI / DSDT Folder</button>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="input-row">
+            <input type="text" id="input-report-path" placeholder="Path to Report.json (e.g. SysReport\Report.json)" />
+            <button class="btn btn-primary" id="btn-load-report">Load Report</button>
+          </div>
+          <div class="input-row" style="margin-top:10px;">
+            <input type="text" id="input-hw-acpi-path" placeholder="Path to DSDT/SSDT (.aml / .dsl) or ACPI folder (e.g. /Users/.../System DSDT.aml)" />
+            <button class="btn btn-secondary" id="btn-hw-browse-aml" title="Pilih file .aml atau .dsl">Browse .aml/.dsl</button>
+            <button class="btn btn-primary" id="btn-hw-load-acpi">Load AML / DSL</button>
+          </div>
+          <div class="xhub-meta-bar" style="margin-top:8px;">
+            <span id="hw-acpi-status" class="muted small">ACPI / DSDT: Belum dimuat (pilih file <code>.aml</code> / <code>.dsl</code> atau folder ACPI).</span>
+          </div>
+          <div class="xhub-meta-bar" style="margin-top:12px;">
+            <div class="controller-selector-row">
+              <label for="select-platform-mode"><strong>Target Hardware Type:</strong></label>
+              <select id="select-platform-mode" class="compact-select">
+                <option value="Auto">Auto (Detect from Report / DSDT)</option>
+                <option value="Desktop">Desktop PC (Hide Laptop Kexts &amp; Patches)</option>
+                <option value="Laptop">Laptop (Enable Battery/Trackpad/Backlight)</option>
+              </select>
+              <span class="badge badge-info" id="badge-effective-platform">Platform: Auto</span>
+            </div>
+            <span class="muted small">Memilih <strong>Desktop</strong> otomatis menonaktifkan &amp; menyembunyikan kext/patch khusus Laptop.</span>
+          </div>
+        </div>
+
+        <div class="grid-3" id="hw-cards">
+          <div class="card stat-card">
+            <span class="stat-label">Motherboard</span>
+            <strong id="hw-mobo">—</strong>
+            <small id="hw-chipset">Waiting for hardware report</small>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Processor (CPU)</span>
+            <strong id="hw-cpu">—</strong>
+            <small id="hw-cpu-sub">—</small>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">BIOS / Firmware</span>
+            <strong id="hw-bios">—</strong>
+            <small id="hw-bios-sub">—</small>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Target macOS Version</h3>
+            <p class="muted">Select a compatible macOS release. Versions marked OCLP require OpenCore Legacy Patcher.</p>
+            <div class="form-group">
+              <label for="select-macos">macOS Version</label>
+              <select id="select-macos" disabled>
+                <option value="">Load Hardware Report first...</option>
+              </select>
+            </div>
+            <div id="oclp-banner" class="alert alert-warn hidden">
+              <strong>OCLP Required:</strong> Selected macOS version requires OpenCore Legacy Patcher post-install root patches (disables SIP/AMFI).
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>SMBIOS Model &amp; Copy Old SMBIOS</h3>
+            <p class="muted">Automatically optimized for power management. Import your old <code>config.plist</code> to keep your existing Serial, MLB, UUID &amp; ROM (iServices safe).</p>
+            <div class="form-group">
+              <label for="select-smbios">Mac Model</label>
+              <select id="select-smbios" disabled>
+                <option value="">Load Hardware Report first...</option>
+              </select>
+            </div>
+            <div class="header-actions" style="margin-top:8px;">
+              <button class="btn btn-sm btn-primary" id="btn-import-smbios">Copy SMBIOS from Old config.plist</button>
+              <button class="btn btn-sm btn-secondary hidden" id="btn-apply-smbios-now">Apply to New config.plist Now</button>
+              <button class="btn btn-sm btn-secondary hidden" id="btn-clear-smbios">Reset (Generate New)</button>
+            </div>
+            <div id="imported-smbios-box" class="alert alert-success hidden" style="margin-top:10px;font-size:12px;"></div>
+            <div id="disabled-devices-box" class="muted small"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Detected Hardware Summary</h3>
+          <div id="hw-details-grid" class="hw-details-grid">
+            <p class="muted">Load a Hardware Report to inspect GPU, Audio, Network, and USB Controllers.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: ACPI Patches -->
+      <section class="tab-panel" id="tab-acpi">
+        <header class="panel-header">
+          <div>
+            <h2>ACPI Patches &amp; Single-SSDT Output</h2>
+            <p>All selected OpCore ACPI patches + XHUB USB Mapping are merged into <strong>ONE single SSDT</strong> (zero mixed .aml files).</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-dsdt-auto-acpi">Auto-Detect from DSDT</button>
+          </div>
+        </header>
+        <div id="dsdt-detect-banner-acpi" class="alert alert-success hidden"></div>
+
+        <div class="card">
+          <h3>Unified Single-SSDT Output Settings</h3>
+          <div class="grid-3">
+            <div class="form-group">
+              <label for="input-ssdt-name">Unified Output Filename</label>
+              <input type="text" id="input-ssdt-name" value="SSDT-UNIFIED" />
+            </div>
+            <div class="form-group">
+              <label for="input-oem-id">OEM ID (max 6 chars)</label>
+              <input type="text" id="input-oem-id" value="OCXH" maxlength="6" />
+            </div>
+            <div class="form-group">
+              <label for="input-table-id">Table ID (max 8 chars)</label>
+              <input type="text" id="input-table-id" value="UNIFIED" maxlength="8" />
+            </div>
+          </div>
+          <div class="toggle-row">
+            <label class="checkbox-label">
+              <input type="checkbox" id="chk-include-xhub" checked />
+              Include XHUB USB Port Map inside this single unified SSDT
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="chk-clean-usb-kexts" checked />
+              Auto-disable conflicting USB kexts (USBToolBox/UTBMap/USBMap) when XHUB is active
+            </label>
+            <button class="btn btn-secondary" id="btn-save-unified-settings">Save Settings</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-toolbar">
+            <h3>OpCore-Simplify ACPI Patches</h3>
+            <div class="xhub-controls">
+              <label class="checkbox-label small">
+                <input type="checkbox" id="chk-hide-platform-acpi" checked />
+                Hide incompatible platform patches
+              </label>
+              <span class="badge" id="acpi-patch-count">0 enabled</span>
+            </div>
+          </div>
+          <div id="acpi-patches-list" class="checklist-grid">
+            <p class="muted">Load a Hardware Report to auto-select recommended ACPI patches.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Kexts -->
+      <section class="tab-panel" id="tab-kexts">
+        <header class="panel-header">
+          <div>
+            <h2>Kext Maestro</h2>
+            <p>Manage OpenCore kernel extensions. USB mapping kexts are automatically disabled when kext-less XHUB is enabled.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-dsdt-auto-kext">Auto-Detect from DSDT</button>
+            <input type="text" id="input-kext-search" class="search-input" placeholder="Filter kexts..." />
+          </div>
+        </header>
+        <div id="dsdt-detect-banner-kext" class="alert alert-success hidden"></div>
+
+        <div class="card">
+          <div class="card-toolbar">
+            <h3>Kext Selection</h3>
+            <div class="xhub-controls">
+              <label class="checkbox-label small">
+                <input type="checkbox" id="chk-hide-platform-kexts" checked />
+                Hide incompatible platform kexts
+              </label>
+              <span class="badge" id="kext-count">0 enabled</span>
+            </div>
+          </div>
+          <div id="kexts-list" class="checklist-grid">
+            <p class="muted">Load a Hardware Report to auto-select required kexts.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: XHUB USB Mapper -->
+      <section class="tab-panel" id="tab-xhub">
+        <header class="panel-header">
+          <div>
+            <h2>XHUB USB Port Mapper (Kext-less ACPI)</h2>
+            <p>Map up to 15 USB ports per controller directly in ACPI. Works standalone or merged into your unified OpCore EFI.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-browse-acpi">Load ACPI Folder</button>
+            <button class="btn btn-primary" id="btn-load-saved-ports">Load Saved ports.json</button>
+            <button class="btn btn-secondary" id="btn-import-portmap">Import ports.json / USBMap</button>
+            <button class="btn btn-secondary" id="btn-save-ports-json">Save ports.json</button>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="input-row">
+            <input type="text" id="input-xhub-acpi" placeholder="Path to ACPI folder (e.g. SysReport\ACPI) or DSDT.aml / .dsl" />
+            <button class="btn btn-primary" id="btn-load-xhub-acpi">Scan ACPI</button>
+          </div>
+          <div class="xhub-meta-bar">
+            <span id="xhub-status-text" class="muted">No ACPI loaded yet.</span>
+            <div class="xhub-controls">
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-show-ghosts" /> Show Dormant/Ghost Hubs
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-emit-disabled" /> Emit Disabled Ports
+              </label>
+              <select id="select-darwin-check" class="compact-select">
+                <option value="osi">Check: _OSI ("Darwin")</option>
+                <option value="osdw">Check: OSDW ()</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="xhub-controller-card">
+          <div class="card-toolbar">
+            <div class="controller-selector-row">
+              <label for="select-xhub-controller">Controller:</label>
+              <select id="select-xhub-controller" class="controller-select"></select>
+              <span id="xhub-live-badge" class="badge"></span>
+              <span id="xhub-bt-badge" class="badge badge-info hidden"></span>
+            </div>
+            <div class="port-limit-meter">
+              <span id="port-count-label">0 / 15 ports</span>
+              <div class="meter-track"><div class="meter-fill" id="port-meter-fill"></div></div>
+              <button class="btn btn-sm btn-secondary" id="btn-infer-adr">Auto-Infer _ADR</button>
+              <button class="btn btn-sm btn-secondary" id="btn-preview-dsl">Preview DSL</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="port-table">
+              <thead>
+                <tr>
+                  <th>Use</th>
+                  <th>Port</th>
+                  <th>_ADR</th>
+                  <th>Connector Type (_UPC)</th>
+                  <th>OEM</th>
+                  <th>Label / Comment</th>
+                </tr>
+              </thead>
+              <tbody id="xhub-ports-tbody">
+                <tr><td colspan="6" class="muted center">Load ACPI tables or import USBMap/USBToolBox to view USB ports.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Standalone XHUB Install to Existing EFI</h3>
+          <p class="muted">Optionally compile &amp; install XHUB directly into an existing <code>EFI/OC</code> folder (automatically merges all existing SSDTs into 1 single unified <code>.aml</code>).</p>
+          <div class="input-row">
+            <input type="text" id="input-install-efi" placeholder="Target EFI or EFI\OC folder (leave empty to compile to Results only)" />
+            <button class="btn btn-secondary" id="btn-browse-efi">Browse EFI</button>
+            <button class="btn btn-primary" id="btn-xhub-compile">Compile &amp; Install</button>
+          </div>
+        </div>
+
+        <div class="card hidden" id="xhub-dsl-preview-card">
+          <div class="card-toolbar">
+            <h3>SSDT-XHUB.dsl Preview</h3>
+            <button class="btn btn-sm btn-secondary" id="btn-close-preview">Hide</button>
+          </div>
+          <pre id="xhub-dsl-code" class="code-box"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 5: PCI Cosmetic SSDT (Ported from PCIDevice.swift) -->
+      <section class="tab-panel" id="tab-pcicosm">
+        <header class="panel-header">
+          <div>
+            <h2>PCI Cosmetic SSDT (macOS Unsupported Devices)</h2>
+            <p>Injects <code>AAPL,slot-name</code>, <code>device_type</code>, and <code>model</code> via Darwin-only ACPI <code>_DSM</code> SSDT — zero conflict with OpenCore <code>DeviceProperties</code> or existing DSDT <code>_DSM</code>.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-pci-scan-win">Scan Windows PCI</button>
+            <button class="btn btn-secondary" id="btn-pci-load-dsdt">Load DSDT (.aml / .dsl)</button>
+            <button class="btn btn-secondary" id="btn-pci-scan-report">Load from Report.json</button>
+            <button class="btn btn-secondary" id="btn-pci-enable-all">Enable All Devices</button>
+            <button class="btn btn-secondary" id="btn-pci-preview">Preview SSDT</button>
+            <button class="btn btn-primary" id="btn-pci-export">Export SSDT-PCICOSM.aml</button>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="input-row">
+            <input type="text" id="input-pci-dsdt-path" placeholder="Path ke file DSDT/SSDT (.aml / .dsl) atau folder ACPI (e.g. System DSDT.aml)" />
+            <button class="btn btn-secondary" id="btn-pci-browse-dsdt">Browse .aml/.dsl</button>
+            <button class="btn btn-primary" id="btn-pci-scan-dsdt">Load DSDT</button>
+          </div>
+          <div class="xhub-meta-bar" style="margin-top:10px;">
+            <span id="pci-status-text" class="muted">No PCI devices scanned yet.</span>
+            <div class="xhub-controls">
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-pci-include" checked /> Include in EFI Build
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-pci-separate" /> Emit Separate SSDT-PCICOSM.aml
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-pci-only-unsupported" /> Only Unsupported in macOS
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="table-wrap">
+            <table class="port-table">
+              <thead>
+                <tr>
+                  <th>Use</th>
+                  <th>ACPI Path</th>
+                  <th>Model (<code>model</code>)</th>
+                  <th>Type (<code>device_type</code>)</th>
+                  <th>Slot (<code>AAPL,slot-name</code>)</th>
+                  <th>Status / Conflict</th>
+                </tr>
+              </thead>
+              <tbody id="pci-devices-tbody">
+                <tr><td colspan="6" class="muted center">Load a Hardware Report or click "Scan Windows PCI" to discover unsupported PCI devices.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card hidden" id="pci-dsl-preview-card">
+          <div class="card-toolbar">
+            <h3>SSDT-PCICOSM.dsl Preview</h3>
+            <button class="btn btn-sm btn-secondary" id="btn-pci-close-preview">Hide</button>
+          </div>
+          <pre id="pci-dsl-code" class="code-box"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 9: Fn Brightness Keys Manual SSDT Studio -->
+      <section class="tab-panel" id="tab-brightness">
+        <header class="panel-header">
+          <div>
+            <h2>Fn Brightness Keys Manual SSDT Studio</h2>
+            <p>Uji tombol brightness langsung di keyboard + Auto-Scan DSDT untuk membuat manual <code>SSDT-BKEY</code> (<strong>EC Query <code>_Qxx→XQxx</code></strong>, <strong>Dell <code>BRT6</code></strong>, atau <strong>PS/2 Scan Code <code>Custom ADB Map</code></strong>) serta <code>ACPIDebug</code> tracer.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-bkey-scan-dsdt">Scan DSDT (_Qxx / EC / PS2K)</button>
+            <button class="btn btn-secondary" id="btn-bkey-preview">Preview SSDT &amp; Rename</button>
+            <button class="btn btn-primary" id="btn-bkey-export">Export Standalone SSDT-BKEY.aml</button>
+          </div>
+        </header>
+
+        <!-- Card 1: Live Keyboard Test + Mode Selection -->
+        <div class="card">
+          <div class="xhub-meta-bar" style="margin-bottom:12px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" id="chk-bkey-enabled" />
+              <strong>Sertakan <code>SSDT-BKEY</code> &amp; Rename Patch ke Build <code>SSDT-UNIFIED.aml</code> (Tab 6)</strong>
+            </label>
+            <span class="badge badge-info" id="badge-bkey-dsdt-status">DSDT: —</span>
+          </div>
+
+          <div class="grid-2">
+            <div class="ocat-preset-card">
+              <h4>1. Cek Tombol Keyboard Langsung (Windows Hook + WMI + Browser)</h4>
+              <p class="muted small" style="margin:0;">Klik tombol uji lalu tekan <strong>Fn + Brightness Down/Up</strong> di keyboard laptop untuk mendeteksi apakah tombol memakai <strong>PS/2 Scan Code</strong> atau dicegat oleh <strong>ACPI EC Firmware</strong>.</p>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                <button class="btn btn-sm btn-primary" id="btn-bkey-cap-down">Uji Tombol Brightness − (Down)</button>
+                <button class="btn btn-sm btn-primary" id="btn-bkey-cap-up">Uji Tombol Brightness + (Up)</button>
+              </div>
+              <div id="bkey-capture-result" class="alert alert-info hidden" style="margin-top:6px;font-size:12px;"></div>
+            </div>
+
+            <div class="ocat-preset-card">
+              <h4>2. Pilih Mode Manual SSDT</h4>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="select-bkey-mode">Metode Brightness Key</label>
+                <select id="select-bkey-mode">
+                  <option value="ec_qxx">ACPI EC Query (_Qxx → XQxx + Notify PS2K)</option>
+                  <option value="dell_brt6">Dell Video Hook (BRT6 → BRTX + Notify PS2K)</option>
+                  <option value="ps2_map">PS/2 Scan Code Live Map (VoodooPS2 RMCF Custom ADB Map)</option>
+                </select>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label for="select-bkey-darwin">Darwin Guard</label>
+                  <select id="select-bkey-darwin">
+                    <option value="osi">_OSI ("Darwin")</option>
+                    <option value="osdw">OSDW ()</option>
+                  </select>
+                </div>
+                <div class="form-group" id="grp-bkey-notify">
+                  <label for="select-bkey-notify">Notify Codes (VoodooPS2)</label>
+                  <select id="select-bkey-notify">
+                    <option value="0405_0406">0x0405 (Down) / 0x0406 (Up) ★</option>
+                    <option value="0205_0206">0x0205 (Down) / 0x0206 (Up)</option>
+                    <option value="0366_0365">0x0366 (Down) / 0x0365 (Up)</option>
+                  </select>
+                </div>
+                <div class="form-group hidden" id="grp-bkey-adb">
+                  <label for="select-bkey-adb">ADB Target Map</label>
+                  <select id="select-bkey-adb">
+                    <option value="6b_71">6b (F14 Down) / 71 (F15 Up) ★ Modern</option>
+                    <option value="91_90">91 (NX Down) / 90 (NX Up) Legacy</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: ACPI Paths & Method/Scancode Parameters -->
+        <div class="card">
+          <h3>3. Konfigurasi Path ACPI &amp; Kode Tombol</h3>
+          <div class="grid-3">
+            <div class="form-group">
+              <label for="input-bkey-ec">EC Path (<code>PNP0C09</code>)</label>
+              <input type="text" id="input-bkey-ec" placeholder="\_SB_.PCI0.LPCB.EC0" />
+            </div>
+            <div class="form-group">
+              <label for="input-bkey-ps2k">PS/2 Keyboard Path (<code>PS2K</code>)</label>
+              <input type="text" id="input-bkey-ps2k" placeholder="\_SB_.PCI0.LPCB.PS2K" />
+            </div>
+            <div class="form-group">
+              <label for="input-bkey-igpu">iGPU Path (untuk Dell <code>BRT6</code>)</label>
+              <input type="text" id="input-bkey-igpu" placeholder="\_SB_.PCI0.IGPU" />
+            </div>
+          </div>
+
+          <div class="grid-2" id="bkey-ec-inputs" style="margin-top:8px;">
+            <div class="form-group">
+              <label for="input-bkey-down-m">Method Brightness Down (<code>_Qxx</code>)</label>
+              <input type="text" id="input-bkey-down-m" placeholder="_Q11" />
+            </div>
+            <div class="form-group">
+              <label for="input-bkey-up-m">Method Brightness Up (<code>_Qxx</code>)</label>
+              <input type="text" id="input-bkey-up-m" placeholder="_Q12" />
+            </div>
+          </div>
+
+          <div class="grid-2 hidden" id="bkey-ps2-inputs" style="margin-top:8px;">
+            <div class="form-group">
+              <label for="input-bkey-down-sc">PS/2 Make Scan Code Down (hex)</label>
+              <input type="text" id="input-bkey-down-sc" placeholder="e04c" />
+            </div>
+            <div class="form-group">
+              <label for="input-bkey-up-sc">PS/2 Make Scan Code Up (hex)</label>
+              <input type="text" id="input-bkey-up-sc" placeholder="e054" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 3: DSDT Candidates & ACPIDebug Tracer -->
+        <div class="card">
+          <div class="card-toolbar">
+            <h3>4. Kandidat Method EC (<code>_Qxx</code> / <code>BRT6</code>) dari DSDT + <code>ACPIDebug</code> Helper</h3>
+            <button class="btn btn-sm btn-secondary" id="btn-bkey-export-dbg" title="Buat SSDT-EC-DBG.aml sementara untuk melacak _Qxx di macOS">Export ACPIDebug Tracer (SSDT-EC-DBG.aml)</button>
+          </div>
+          <p class="muted small" style="margin-top:0;">Jika DSDT belum memberikan 1 pasang <code>0x86/0x87</code> yang pasti, export <code>SSDT-EC-DBG.aml</code> + pasang <code>ACPIDebug.kext</code> di macOS, tekan tombol Fn+Brightness, lalu cek <code>log show --predicate 'eventMessage CONTAINS "EC _Q"'</code>.</p>
+          <div class="table-wrap">
+            <table class="data-table ocat-dense-table">
+              <thead>
+                <tr><th>Method</th><th>Parent Scope</th><th>Deteksi</th><th>Alasan di DSDT</th><th>Pilih</th></tr>
+              </thead>
+              <tbody id="bkey-candidates-tbody">
+                <tr><td colspan="5" class="muted center">Load DSDT / Report.json di Tab 1 atau klik Scan DSDT di atas.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Card 4: DSL & Rename Preview -->
+        <div class="card hidden" id="bkey-preview-card">
+          <div class="card-toolbar">
+            <h3>Preview <code>SSDT-BKEY.dsl</code> &amp; OpenCore <code>ACPI → Patch</code> Renames</h3>
+            <button class="btn btn-sm btn-secondary" id="btn-bkey-close-preview">Hide</button>
+          </div>
+          <div id="bkey-renames-box" style="margin-bottom:10px;"></div>
+          <pre id="bkey-dsl-code" class="code-box"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 8: macOS Recovery Downloader & USB Bootloader Installer -->
+      <section class="tab-panel" id="tab-macrecovery">
+        <header class="panel-header">
+          <div>
+            <h2>macOS Recovery Downloader &amp; USB Bootloader</h2>
+            <p>Download resmi <code>com.apple.recovery.boot</code> (<code>BaseSystem.dmg</code> + <code>.chunklist</code>) langsung dari server Apple (<code>osrecovery.apple.com</code>) lalu pasang bersama <strong>OpenCore EFI</strong> ke USB Bootloader dalam 1 klik.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-macrec-open-dir">Open Saved Recovery Folder</button>
+            <button class="btn btn-secondary" id="btn-macrec-refresh-usb">Scan USB Drives</button>
+          </div>
+        </header>
+
+        <!-- Step 1: Download macOS Recovery from Apple -->
+        <div class="card">
+          <h3>1. Download macOS Recovery (Resmi Apple)</h3>
+          <div class="input-row" style="margin-top:8px;">
+            <select id="select-macrec-version" style="flex:1;"></select>
+            <button class="btn btn-primary" id="btn-macrec-download">Download Recovery</button>
+            <button class="btn btn-secondary hidden" id="btn-macrec-cancel">Cancel</button>
+          </div>
+          <div style="margin-top:12px;">
+            <div class="progress-header">
+              <strong id="macrec-stage-text">Idle — pilih versi macOS lalu klik Download Recovery.</strong>
+              <span id="macrec-pct-text">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="macrec-progress-fill" style="width:0%;"></div>
+            </div>
+            <div id="macrec-speed-text" class="muted small" style="margin-top:4px;"></div>
+            <div id="macrec-error-box" class="alert alert-danger hidden" style="margin-top:8px;"></div>
+          </div>
+
+          <h4 style="margin-top:16px;margin-bottom:6px;">Downloaded Recovery Images (tersimpan permanen di <code>Saved/macOS_Recovery</code>)</h4>
+          <div class="table-wrap">
+            <table class="data-table ocat-dense-table">
+              <thead><tr><th>macOS Version</th><th>File</th><th>Size</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody id="macrec-downloaded-tbody">
+                <tr><td colspan="5" class="muted center">Belum ada image macOS Recovery yang di-download.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Step 2: Install OpenCore EFI + macOS Recovery to USB Bootloader -->
+        <div class="card">
+          <div class="card-toolbar">
+            <h3>2. Install ke USB Bootloader (OpenCore EFI + macOS Recovery)</h3>
+            <button class="btn btn-sm btn-secondary" id="btn-macrec-usb-rescan">Rescan USB</button>
+          </div>
+          <div class="table-wrap" style="margin-bottom:12px;">
+            <table class="data-table ocat-dense-table">
+              <thead><tr><th>Drive</th><th>Label / Disk</th><th>Format</th><th>Free / Total</th><th>UEFI Boot</th><th>Action</th></tr></thead>
+              <tbody id="macrec-usb-tbody">
+                <tr><td colspan="6" class="muted center">Klik "Scan USB Drives" untuk mendeteksi flashdisk USB (format FAT32 direkomendasikan untuk boot UEFI).</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid-2">
+            <div class="form-group">
+              <label>Target USB Drive / Folder (contoh: <code>E:\</code>)</label>
+              <div class="input-row">
+                <input type="text" id="input-macrec-target" placeholder="e.g. E:\" />
+                <button class="btn btn-secondary" id="btn-macrec-target-browse">Browse</button>
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Source OpenCore EFI (default: <code>Results\EFI</code>)</label>
+              <div class="input-row">
+                <input type="text" id="input-macrec-efi" placeholder="Results\EFI" />
+                <button class="btn btn-secondary" id="btn-macrec-efi-browse">Browse</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top:8px;">
+            <div class="form-group">
+              <label>macOS Recovery Image untuk di-install</label>
+              <select id="select-macrec-install-id"></select>
+            </div>
+            <div class="form-group" style="display:flex;align-items:flex-end;gap:14px;padding-bottom:6px;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" id="chk-macrec-include-efi" checked /> Copy OpenCore <code>EFI/</code>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" id="chk-macrec-include-rec" checked /> Copy <code>com.apple.recovery.boot/</code>
+              </label>
+            </div>
+          </div>
+
+          <div style="margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-lg" id="btn-macrec-install-usb">Install Bootloader + macOS Recovery ke USB</button>
+            <span class="muted small">Drive sistem Windows (<code>C:\</code>) dilindungi otomatis • EFI lama di USB otomatis di-backup.</span>
+          </div>
+          <div id="macrec-install-result" class="alert alert-success hidden" style="margin-top:10px;"></div>
+        </div>
+      </section>
+
+      <!-- TAB 7: OCAT Config Studio (Authentic OCAuxiliaryTools Layout) -->
+      <section class="tab-panel" id="tab-ocat">
+        <!-- OCAT Top Ribbon Toolbar -->
+        <div class="ocat-ribbon">
+          <div class="ocat-ribbon-group">
+            <button class="ocat-tool-btn" id="btn-ocat-load-results" title="Open Results/EFI/OC/config.plist">
+              <span class="ocat-ico">📂</span><span>Results EFI</span>
+            </button>
+            <button class="ocat-tool-btn" id="btn-ocat-browse" title="Browse any config.plist">
+              <span class="ocat-ico">📄</span><span>Open</span>
+            </button>
+            <button class="ocat-tool-btn ocat-tool-primary" id="btn-ocat-save" title="Save config.plist (auto-backup + ocvalidate)">
+              <span class="ocat-ico">💾</span><span>Save</span>
+            </button>
+            <div class="ocat-ribbon-sep"></div>
+            <button class="ocat-tool-btn" id="btn-ocat-sync-disk" title="Auto-populate ACPI/Kexts/Drivers/Tools from EFI/OC">
+              <span class="ocat-ico">🔄</span><span>Scan EFI</span>
+            </button>
+            <button class="ocat-tool-btn" id="btn-ocat-migrate" title="Sync schema with OpenCore Sample.plist">
+              <span class="ocat-ico">⬆️</span><span>Sync Schema</span>
+            </button>
+            <div class="ocat-ribbon-sep"></div>
+            <button class="ocat-tool-btn ocat-mode-btn active" data-ocat-view="editor" title="OpenCore 8-Section Config Editor">
+              <span class="ocat-ico">📝</span><span>Config</span>
+            </button>
+            <button class="ocat-tool-btn ocat-mode-btn" data-ocat-view="updater" title="Sync / Upgrade OpenCore &amp; Kexts">
+              <span class="ocat-ico">🚀</span><span>Sync OC</span>
+            </button>
+            <button class="ocat-tool-btn ocat-mode-btn" data-ocat-view="presets" title="Quirks Database &amp; Diff">
+              <span class="ocat-ico">📚</span><span>Database / Diff</span>
+            </button>
+            <button class="ocat-tool-btn ocat-mode-btn" data-ocat-view="esp" title="Mount ESP, Backup &amp; Deploy">
+              <span class="ocat-ico">💽</span><span>ESP Mount</span>
+            </button>
+          </div>
+          <div class="ocat-ribbon-right">
+            <button class="ocat-validate-pill" id="btn-ocat-validate-pill" title="Click to view OC Validate &amp; EFI Audit">
+              <span class="ocat-dot ok" id="ocat-val-dot"></span>
+              <span id="ocat-badge-validate">ocvalidate: —</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- OCAT File Path & Status Strip -->
+        <div class="ocat-pathbar">
+          <span class="ocat-path-tag" id="ocat-badge-ocver">OC 1.0.9</span>
+          <input type="text" id="input-ocat-path" class="ocat-path-input" placeholder="EFI\OC\config.plist" />
+          <button class="btn btn-sm btn-secondary" id="btn-ocat-load-path">Load</button>
+          <span class="ocat-audit-pill" id="ocat-badge-audit">EFI: —</span>
+          <span class="ocat-dirty-badge" id="ocat-dirty-hint"></span>
+        </div>
+
+        <!-- VIEW 1: Authentic OCAT Split-Pane 8-Section Editor -->
+        <div class="ocat-view active" id="ocat-view-editor">
+          <div class="ocat-window">
+            <!-- Left OCAT Vertical 8-Section Rail -->
+            <aside class="ocat-left-rail" id="ocat-section-pills">
+              <button class="ocat-rail-item active" data-sec="ACPI">
+                <span class="ocat-rail-ico">⚡</span><span>ACPI</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="Booter">
+                <span class="ocat-rail-ico">🥾</span><span>Booter</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="DeviceProperties">
+                <span class="ocat-rail-ico">🧩</span><span>DeviceProperties</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="Kernel">
+                <span class="ocat-rail-ico">🧠</span><span>Kernel</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="Misc">
+                <span class="ocat-rail-ico">🎛️</span><span>Misc</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="NVRAM">
+                <span class="ocat-rail-ico">💾</span><span>NVRAM</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="PlatformInfo">
+                <span class="ocat-rail-ico">💻</span><span>PlatformInfo</span>
+              </button>
+              <button class="ocat-rail-item" data-sec="UEFI">
+                <span class="ocat-rail-ico">⚙️</span><span>UEFI</span>
+              </button>
+            </aside>
+
+            <!-- Right OCAT Main Pane: Horizontal Sub-Tabs + Active Table/Quirks Panel -->
+            <div class="ocat-right-pane">
+              <div class="ocat-subtab-bar">
+                <div class="ocat-inner-tabs" id="ocat-inner-tabs"></div>
+                <input type="text" id="input-ocat-search" class="ocat-search-input" placeholder="Search..." />
+              </div>
+              <div id="ocat-editor-body" class="ocat-editor-canvas">
+                <p class="muted center" style="padding:36px;">Load a <code>config.plist</code> above to open the OCAuxiliaryTools editor.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 2: OC Validate & EFI File Audit -->
+        <div class="ocat-view" id="ocat-view-validate">
+          <div class="card">
+            <div class="card-toolbar">
+              <h3>Official <code>ocvalidate</code> Report</h3>
+              <div class="header-actions">
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-back-editor">← Back to Config</button>
+                <button class="btn btn-sm btn-primary" id="btn-ocat-revalidate">Re-run ocvalidate</button>
+              </div>
+            </div>
+            <pre id="ocat-validate-log" class="code-box">Load a config.plist to run ocvalidate.</pre>
+          </div>
+          <div class="card">
+            <div class="card-toolbar">
+              <h3>EFI/OC File Existence Audit (Green = Found, Red = Missing)</h3>
+              <div class="header-actions">
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-audit-sync">Add Untracked Files</button>
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-audit-prune">Sync &amp; Prune Missing</button>
+              </div>
+            </div>
+            <div id="ocat-audit-body" class="ocat-audit-grid">
+              <p class="muted">No EFI audit loaded yet.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 3: Sync OC / OpenCore & Kext Updater -->
+        <div class="ocat-view" id="ocat-view-updater">
+          <div class="card">
+            <div class="card-toolbar">
+              <h3>Sync OC — OpenCore Binary &amp; Kext Updater</h3>
+              <div class="header-actions">
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-check-updates">Check Updates</button>
+                <button class="btn btn-sm btn-primary" id="btn-ocat-run-upgrade">Backup &amp; Upgrade EFI + Schema</button>
+              </div>
+            </div>
+            <div id="ocat-updates-summary" class="muted small" style="margin-bottom:10px;">Click "Check Updates" to compare your loaded EFI against cached OpenCore &amp; Kexts.</div>
+            <div class="grid-2">
+              <div>
+                <h4>OpenCore Binaries (BOOT / OC / Drivers / Tools)</h4>
+                <div class="table-wrap"><table class="data-table ocat-dense-table"><thead><tr><th>File</th><th>Status</th></tr></thead><tbody id="ocat-oc-updates-tbody"><tr><td colspan="2" class="muted center">—</td></tr></tbody></table></div>
+              </div>
+              <div>
+                <h4>Installed Kexts</h4>
+                <div class="table-wrap"><table class="data-table ocat-dense-table"><thead><tr><th>Kext</th><th>Installed → Cache</th><th>Status</th></tr></thead><tbody id="ocat-kext-updates-tbody"><tr><td colspan="3" class="muted center">—</td></tr></tbody></table></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 4: Database Presets & Diff Viewer -->
+        <div class="ocat-view" id="ocat-view-presets">
+          <div class="card">
+            <h3>OCAT Database — Quirks Presets</h3>
+            <p class="muted small">Terapkan preset Booter/Kernel/UEFI Quirks standar dalam 1 klik, lalu klik <strong>Save</strong> di toolbar atas.</p>
+            <div class="grid-2" id="ocat-presets-grid" style="margin-top:10px;"></div>
+          </div>
+          <div class="card">
+            <div class="card-toolbar">
+              <h3>Config.plist Diff Viewer</h3>
+              <div class="header-actions">
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-diff-sample">Diff vs Sample.plist</button>
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-diff-browse">Compare With Other Plist...</button>
+              </div>
+            </div>
+            <div id="ocat-diff-summary" class="muted small" style="margin-bottom:8px;">Compare your active config.plist against OpenCore Sample.plist or a backup plist.</div>
+            <pre id="ocat-diff-output" class="code-box ocat-diff-box">No diff run yet.</pre>
+          </div>
+        </div>
+
+        <!-- VIEW 5: ESP Mounter, Backup & Deploy -->
+        <div class="ocat-view" id="ocat-view-esp">
+          <div class="card">
+            <div class="card-toolbar">
+              <h3>EFI System Partitions (ESP)</h3>
+              <div class="header-actions">
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-esp-refresh">Scan ESP Partitions</button>
+                <button class="btn btn-sm btn-secondary" id="btn-ocat-backup-efi">Backup Loaded EFI</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table ocat-dense-table">
+                <thead>
+                  <tr><th>Disk</th><th>Partition</th><th>Size</th><th>Mount</th><th>OpenCore</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="ocat-esp-tbody">
+                  <tr><td colspan="6" class="muted center">Click "Scan ESP Partitions" to detect EFI partitions.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="muted small" style="margin-top:10px;">Catatan: Mount partisi ESP di Windows memerlukan Run as Administrator. Anda tetap bisa deploy langsung ke folder/drive EFI yang sudah ter-mount.</p>
+          </div>
+          <div class="card">
+            <h3>Safe Deploy EFI (Auto-Backup Target First)</h3>
+            <div class="grid-2">
+              <div class="form-group">
+                <label>Source EFI Folder (default: Results\EFI)</label>
+                <div class="input-row">
+                  <input type="text" id="input-ocat-deploy-src" placeholder="Results\EFI" />
+                  <button class="btn btn-secondary" id="btn-ocat-deploy-src-browse">Browse</button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label>Target Drive / Folder (e.g. S:\ or USB Drive)</label>
+                <div class="input-row">
+                  <input type="text" id="input-ocat-deploy-dst" placeholder="e.g. S:\ or E:\" />
+                  <button class="btn btn-secondary" id="btn-ocat-deploy-dst-browse">Browse</button>
+                </div>
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btn-ocat-deploy-run">Backup Target &amp; Deploy EFI</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: Standalone Single-SSDT Merger -->
+      <section class="tab-panel" id="tab-merger">
+        <header class="panel-header">
+          <div>
+            <h2>Standalone Single-SSDT Merger</h2>
+            <p>Combine any folder of multiple <code>.dsl</code> / <code>.aml</code> SSDT/DSDT tables into <strong>ONE single unified SSDT</strong> with deduplicated <code>External()</code> declarations and clean <code>iasl</code> compilation.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="form-group">
+            <label for="input-merge-source">Source Folder containing multiple .dsl / .aml files</label>
+            <div class="input-row">
+              <input type="text" id="input-merge-source" placeholder="e.g. EFI\OC\ACPI or folder with SSDT-*.dsl / .aml" />
+              <button class="btn btn-secondary" id="btn-browse-merge-src">Browse Folder</button>
+            </div>
+          </div>
+          <div class="grid-2">
+            <div class="form-group">
+              <label for="input-merge-outname">Output Filename</label>
+              <input type="text" id="input-merge-outname" value="SSDT-UNIFIED" />
+            </div>
+            <div class="form-group">
+              <label for="input-merge-outdir">Output Folder (optional, defaults to Results\Merged_ACPI)</label>
+              <input type="text" id="input-merge-outdir" placeholder="Results\Merged_ACPI" />
+            </div>
+          </div>
+          <button class="btn btn-primary" id="btn-run-merge">Merge All into 1 Unified SSDT</button>
+          <pre id="merge-output-log" class="code-box hidden"></pre>
+        </div>
+      </section>
+
+      <!-- TAB 6: Build Unified EFI -->
+      <section class="tab-panel" id="tab-build">
+        <header class="panel-header">
+          <div>
+            <h2>Build Unified OpenCore EFI</h2>
+            <p>Assembles OpenCorePkg, Kexts, <code>config.plist</code>, and merges ALL OpCore ACPI patches + XHUB USB map into <strong>1 single <code>.aml</code> file</strong>.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-open-results">Open Results Folder</button>
+            <button class="btn btn-primary btn-lg" id="btn-start-build">Build Unified OpenCore EFI</button>
+          </div>
+        </header>
+
+        <div class="grid-3">
+          <div class="card stat-card">
+            <span class="stat-label">Target macOS &amp; SMBIOS</span>
+            <strong id="build-summary-os">—</strong>
+            <small id="build-summary-smbios">—</small>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">Unified ACPI Output</span>
+            <strong id="build-summary-ssdt">1 File (SSDT-UNIFIED.aml)</strong>
+            <small id="build-summary-patches">0 OpCore patches + XHUB</small>
+          </div>
+          <div class="card stat-card">
+            <span class="stat-label">USB Mapping Mode</span>
+            <strong id="build-summary-usb">Kext-less ACPI (XHUB)</strong>
+            <small id="build-summary-usb-sub">—</small>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="progress-header">
+            <strong id="build-step-text">Ready to build.</strong>
+            <span id="build-pct-text">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="build-progress-fill"></div>
+          </div>
+          <div id="build-result-box" class="alert alert-success hidden"></div>
+          <div id="build-error-box" class="alert alert-danger hidden"></div>
+        </div>
+
+        <div class="card">
+          <h3>BIOS / UEFI Requirements Checklist</h3>
+          <ul id="bios-checklist" class="bios-list">
+            <li class="muted">Load a Hardware Report to inspect required BIOS settings.</li>
+          </ul>
+        </div>
+
+        <div class="card" id="post-install-card">
+          <div class="card-toolbar">
+            <h3>Post-Install &amp; Driver Guides (Panduan Setelah Boot macOS)</h3>
+            <span class="muted small">Otomatis menyorot driver aktif di EFI Anda • Semua panduan bisa dibuka kapan saja</span>
+          </div>
+          <div id="post-install-body"></div>
+        </div>
+
+        <div class="card">
+          <h3>Live Activity Log</h3>
+          <pre id="activity-log" class="code-box log-box"></pre>
+        </div>
+      </section>
+    </main>
+    </div>
+  </div>
+
+  <!-- UI Style Manager Modal (Zero-CDN, CSP-safe) -->
+  <dialog id="dlg-style-manager" class="dlg" aria-labelledby="sm-dlg-title">
+      <div class="dlg-head">
+      <div>
+        <h3 id="sm-dlg-title">🎨 UI Style Manager</h3>
+        <small class="muted">10+1 Tema Visual, 3 Chrome Dinamis (Floating / Mediline / Klasik), Light/Dark, Palet &amp; Preset</small>
+      </div>
+      <button type="button" class="btn btn-sm" id="sm-btn-close" aria-label="Tutup">✕ Tutup</button>
+    </div>
+
+    <div class="dlg-body">
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Sinkronisasi Perangkat</strong>
+          <span class="small muted" id="sm-sync-status">Lokal</span>
+        </div>
+        <div class="sm-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="sm-sync-toggle" checked />
+            <span>Ikuti style semua perangkat (<code>/api/ui-style</code>)</span>
+          </label>
+          <button type="button" class="btn btn-sm btn-primary" id="sm-btn-push">Terapkan ke Server</button>
+          <button type="button" class="btn btn-sm" id="sm-btn-pull">Ambil dari Server</button>
+        </div>
+      </div>
+
+      <div class="sm-controls-grid">
+        <div class="sm-box">
+          <strong>Mode Warna</strong>
+          <div class="segmented" id="sm-seg-mode" role="group" aria-label="Mode Warna">
+            <button type="button" data-mode-opt="light" aria-pressed="false">☀ Terang</button>
+            <button type="button" data-mode-opt="dark" aria-pressed="true">🌙 Gelap</button>
+            <button type="button" data-mode-opt="system" aria-pressed="false">💻 Sistem</button>
+          </div>
+        </div>
+        <div class="sm-box">
+          <strong>Chrome &amp; Bilah</strong>
+          <div class="sm-row">
+            <div class="segmented" id="sm-seg-chrome" role="group" aria-label="Layout Chrome">
+              <button type="button" data-chrome-opt="floating" aria-pressed="true">Floating Glass</button>
+              <button type="button" data-chrome-opt="mediline" aria-pressed="false">Mediline</button>
+              <button type="button" data-chrome-opt="classic" aria-pressed="false">Klasik</button>
+            </div>
+            <div class="segmented" id="sm-seg-bars" role="group" aria-label="Warna Bilah">
+              <button type="button" data-bar-style="plain" aria-pressed="true">Bilah Polos</button>
+              <button type="button" data-bar-style="color" aria-pressed="false">Berwarna</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Gaya Tema Visual (10 + 1)</strong>
+          <span class="small muted">Memilih tema mengatur aksen &amp; mode idealnya (tetap bisa diubah afterward)</span>
+        </div>
+        <div class="uistyle-grid" id="sm-uistyle-grid"></div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Palet Aksen</strong>
+          <span class="small muted">CSP-safe via <code>CSSStyleSheet</code></span>
+        </div>
+        <div class="sm-palette-row" id="sm-palette-row"></div>
+        <div class="sm-custom-grid hidden" id="sm-custom-box">
+          <label><span>Primary</span><input type="color" id="sm-hex-primary" value="#3b82f6" /></label>
+          <label><span>Latar (Bg)</span><input type="color" id="sm-hex-bg" value="#0c0f14" /></label>
+          <label><span>Permukaan</span><input type="color" id="sm-hex-surface" value="#171d27" /></label>
+          <label><span>Teks</span><input type="color" id="sm-hex-text" value="#e6edf5" /></label>
+        </div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Preset Tersimpan</strong>
+          <span class="small muted">Maks. 20 preset di <code>Saved/ui_style.json</code></span>
+        </div>
+        <div class="sm-row">
+          <input type="text" id="sm-preset-name" placeholder="Nama preset (mis. Malam Aurora / Siang Aero)" />
+          <button type="button" class="btn btn-sm btn-primary" id="sm-btn-save-preset">Simpan Preset</button>
+        </div>
+        <div class="sm-presets" id="sm-presets-list"></div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Ekspor / Impor JSON</strong>
+          <div class="sm-row">
+            <button type="button" class="btn btn-sm" id="sm-btn-copy-json">Salin JSON</button>
+            <button type="button" class="btn btn-sm" id="sm-btn-import-json">Impor JSON</button>
+          </div>
+        </div>
+        <textarea id="sm-json-box" class="sm-json-box" rows="4" spellcheck="false" placeholder="Tempel JSON konfigurasi style di sini untuk impor..."></textarea>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/style-manager.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

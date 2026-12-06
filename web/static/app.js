@@ -1,0 +1,2516 @@
+let appState = null;
+let selectedCtrlIdx = 0;
+let pollTimer = null;
+
+async function api(path, method = "GET", body = null) {
+  const opts = { method, headers: {} };
+  if (body !== null) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function showToast(msg, level = false) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.toggle("error", level === true || level === "error");
+  el.classList.toggle("warn", level === "warn");
+  el.classList.remove("hidden");
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.add("hidden"), level === "warn" ? 6500 : 4200);
+}
+
+// Navigation
+document.querySelectorAll(".nav-item").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".nav-item").forEach((b) => {
+      b.classList.remove("active");
+      b.removeAttribute("aria-current");
+    });
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    btn.setAttribute("aria-current", "page");
+    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+  });
+});
+
+async function refreshState() {
+  try {
+    const res = await api("/api/state");
+    appState = res.data;
+    renderAll();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+function renderAll() {
+  if (!appState) return;
+  renderSidebar();
+  renderHardware();
+  renderAcpi();
+  renderKexts();
+  renderXhub();
+  renderPciCosmetic();
+  renderBrightnessKeys();
+  renderBuild();
+}
+
+function renderSidebar() {
+  const st = appState;
+  document.getElementById("pill-report").textContent = st.hardware_report_path
+    ? `Report: ${st.motherboard?.Name || "Loaded"}`
+    : st.hardware_source === "dsdt"
+    ? `DSDT: ${st.motherboard?.Name || "Loaded"}`
+    : "Report: Not loaded";
+
+  const ctrls = st.xhub?.controllers || [];
+  document.getElementById("pill-xhub").textContent = ctrls.length
+    ? `XHUB: ${ctrls.length} hub(s)`
+    : "XHUB: Not loaded";
+
+  document.getElementById("pill-ssdt").textContent = `Output: 1 File (${st.unified_ssdt.name}.aml)`;
+  const exportBtn = document.getElementById("btn-export-report");
+  if (exportBtn) {
+    const canLiveScan = Boolean(st.is_windows || st.platform === "darwin");
+    exportBtn.classList.toggle("hidden", !canLiveScan);
+    if (st.platform === "darwin") {
+      exportBtn.textContent = "Scan from This Mac";
+    } else if (st.is_windows) {
+      exportBtn.textContent = "Export Hardware Report (Windows)";
+    }
+  }
+}
+
+function renderHardware() {
+  const st = appState;
+  if (st.hardware_report_path) {
+    document.getElementById("input-report-path").value = st.hardware_report_path;
+  }
+  const hwAcpiInput = document.getElementById("input-hw-acpi-path");
+  const activeAcpiPath = (st.xhub?.acpi_paths && st.xhub.acpi_paths[0]) || "";
+  if (hwAcpiInput && activeAcpiPath && document.activeElement !== hwAcpiInput) {
+    hwAcpiInput.value = activeAcpiPath;
+  }
+  const hwAcpiStatus = document.getElementById("hw-acpi-status");
+  if (hwAcpiStatus) {
+    if (st.xhub?.acpi_label) {
+      const prof = st.dsdt_analysis?.profile?.name ? ` • Profil: ${st.dsdt_analysis.profile.name}` : "";
+      const plat = !prof && st.dsdt_analysis?.platform ? ` • DSDT Platform: ${st.dsdt_analysis.platform}` : "";
+      const hubs = (st.xhub?.controllers || []).length;
+      const srcName = activeAcpiPath ? activeAcpiPath.split(/[\\/]/).pop() : "";
+      hwAcpiStatus.textContent = `ACPI / DSDT aktif: ${st.xhub.acpi_label}${srcName ? ` (${srcName})` : ""}${prof}${plat} • ${hubs} USB hub`;
+      hwAcpiStatus.className = "small";
+    } else {
+      hwAcpiStatus.innerHTML = `ACPI / DSDT: Belum dimuat (pilih file <code>.aml</code> / <code>.dsl</code> atau folder ACPI).`;
+      hwAcpiStatus.className = "muted small";
+    }
+  }
+  const platSel = document.getElementById("select-platform-mode");
+  if (platSel) platSel.value = st.platform_mode || "Auto";
+  const platBadge = document.getElementById("badge-effective-platform");
+  if (platBadge) platBadge.textContent = `Platform: ${st.effective_platform || "Auto"}`;
+  document.getElementById("hw-mobo").textContent = st.motherboard?.Name || "—";
+  document.getElementById("hw-chipset").textContent = st.motherboard?.Chipset
+    ? `${st.motherboard.Chipset} (${st.motherboard.Platform || ""})`
+    : "Waiting for hardware report";
+
+  document.getElementById("hw-cpu").textContent = st.cpu?.["Processor Name"] || "—";
+  document.getElementById("hw-cpu-sub").textContent = st.cpu?.Codename
+    ? `${st.cpu.Manufacturer} • ${st.cpu.Codename} (${st.cpu["Core Count"]}${
+        typeof st.cpu["Core Count"] === "number" ? " cores" : ""
+      })`
+    : "—";
+
+  document.getElementById("hw-bios").textContent = st.bios?.["Firmware Type"] || "—";
+  document.getElementById("hw-bios-sub").textContent = st.bios?.["Secure Boot"]
+    ? st.hardware_source === "dsdt"
+      ? `${st.bios["Secure Boot"]}`
+      : `Secure Boot: ${st.bios["Secure Boot"]}`
+    : "—";
+
+  // macOS versions
+  const macSel = document.getElementById("select-macos");
+  const vers = st.available_macos_versions || [];
+  macSel.disabled = vers.length === 0;
+  macSel.innerHTML = vers.length
+    ? vers
+        .map(
+          (v) =>
+            `<option value="${v.darwin}" ${st.macos_version === v.darwin ? "selected" : ""}>${v.name} (Darwin ${v.major})${
+              v.requires_oclp ? " — Requires OCLP" : ""
+            }${v.suggested ? " ★ Suggested" : ""}</option>`
+        )
+        .join("")
+    : `<option value="">Load Hardware Report first...</option>`;
+
+  document.getElementById("oclp-banner").classList.toggle("hidden", !st.needs_oclp);
+
+  // SMBIOS
+  const smSel = document.getElementById("select-smbios");
+  const models = st.smbios_models || [];
+  smSel.disabled = !st.smbios_model;
+  smSel.innerHTML = models
+    .map(
+      (m) =>
+        `<option value="${m.name}" ${st.smbios_model === m.name ? "selected" : ""}>${m.name} (${m.cpu}${
+          m.cpu_generation ? " • " + m.cpu_generation : ""
+        })</option>`
+    )
+    .join("");
+
+  const dis = st.disabled_devices || [];
+  document.getElementById("disabled-devices-box").textContent = dis.length
+    ? `Disabled devices: ${dis.join(", ")}`
+    : "";
+
+  const imp = st.imported_smbios;
+  const impBox = document.getElementById("imported-smbios-box");
+  const btnApplyNow = document.getElementById("btn-apply-smbios-now");
+  const btnClearImp = document.getElementById("btn-clear-smbios");
+  if (imp && impBox) {
+    impBox.innerHTML = `<strong>SMBIOS Lama Aktif (akan disalin ke EFI baru):</strong><br/>
+      Model: <code>${escapeHtml(imp.SystemProductName)}</code> • SN: <code>${escapeHtml(imp.SystemSerialNumber)}</code><br/>
+      MLB: <code>${escapeHtml(imp.MLB)}</code> • ROM: <code>${escapeHtml(imp.ROM_hex || "—")}</code><br/>
+      UUID: <code>${escapeHtml(imp.SystemUUID)}</code>`;
+    impBox.classList.remove("hidden");
+    btnApplyNow.classList.remove("hidden");
+    btnClearImp.classList.remove("hidden");
+  } else if (impBox) {
+    impBox.classList.add("hidden");
+    btnApplyNow?.classList.add("hidden");
+    btnClearImp?.classList.add("hidden");
+  }
+
+  // Hardware details
+  const grid = document.getElementById("hw-details-grid");
+  if (!st.hardware_report_path && st.hardware_source !== "dsdt") {
+    grid.innerHTML = `<p class="muted">Load a Hardware Report atau file DSDT/SSDT (.aml / .dsl) to inspect GPU, Audio, Network, and USB Controllers.</p>`;
+  } else {
+    const sections = [
+      ["GPUs", Object.keys(st.gpu || {})],
+      ["Network", Object.keys(st.network || {})],
+      ["Audio", Object.keys(st.sound || {})],
+      ["USB Controllers", Object.keys(st.usb_controllers || {})],
+    ];
+    if (st.hardware_source === "dsdt" && (st.acpi_devices || []).length) {
+      sections.push(["ACPI Devices (DSDT)", st.acpi_devices]);
+    }
+    grid.innerHTML = sections
+      .map(
+        ([title, items]) =>
+          `<div class="hw-box"><h4>${title}</h4><ul>${
+            items.length ? items.map((i) => `<li>${escapeHtml(i)}</li>`).join("") : `<li class="muted">None</li>`
+          }</ul></div>`
+      )
+      .join("");
+  }
+}
+
+function renderAcpi() {
+  const st = appState;
+  document.getElementById("input-ssdt-name").value = st.unified_ssdt.name;
+  document.getElementById("input-oem-id").value = st.unified_ssdt.oem_id;
+  document.getElementById("input-table-id").value = st.unified_ssdt.table_id;
+  document.getElementById("chk-include-xhub").checked = !!st.xhub.include_in_build;
+  document.getElementById("chk-clean-usb-kexts").checked = !!st.unified_ssdt.clean_usb_kexts;
+
+  const patches = st.acpi_patches || [];
+  const hidePlatAcpi = document.getElementById("chk-hide-platform-acpi")?.checked ?? true;
+  const visiblePatches = hidePlatAcpi ? patches.filter((p) => !p.platform_blocked || p.checked) : patches;
+  const hiddenAcpiCount = patches.length - visiblePatches.length;
+  const enabled = patches.filter((p) => p.checked).length;
+  document.getElementById("acpi-patch-count").textContent =
+    `${enabled} enabled` + (hiddenAcpiCount > 0 ? ` • ${hiddenAcpiCount} hidden (${st.effective_platform})` : "");
+
+  const da = st.dsdt_analysis;
+  const acpiBanner = document.getElementById("dsdt-detect-banner-acpi");
+  if (da) {
+    const profLine = da.profile
+      ? ` — <strong>${escapeHtml(da.profile.name)}</strong> <span class="muted">(${escapeHtml(da.profile.guide || "")})</span>`
+      : "";
+    const notes = [...(da.profile?.notes || []), ...(da.diagnostics || [])];
+    const diagHtml = notes.length
+      ? `<br/><small class="muted">${notes.map((d) => `• ${escapeHtml(d)}`).join("<br/>")}</small>`
+      : "";
+    acpiBanner.innerHTML = `<strong>DSDT Auto-Analysis (${escapeHtml(da.platform)})${profLine}:</strong> Detected ${
+      Object.keys(da.acpi_patches || {}).length
+    } ACPI patch(es) &amp; ${Object.keys(da.kexts || {}).length} kext(s) directly from your DSDT/SSDT tables.${diagHtml}`;
+    acpiBanner.classList.remove("hidden");
+  } else {
+    acpiBanner.classList.add("hidden");
+  }
+
+  const list = document.getElementById("acpi-patches-list");
+  list.innerHTML = visiblePatches
+    .map(
+      (p) => `
+      <label class="check-item ${p.checked ? "checked" : ""} ${p.dsdt_warning ? "has-warning" : ""}">
+        <input type="checkbox" data-acpi-idx="${p.index}" ${p.checked ? "checked" : ""} />
+        <div>
+          <strong>${escapeHtml(p.name)} ${p.dsdt_warning ? '<span class="badge badge-warn">Tidak cocok DSDT</span>' : ""}</strong>
+          <small>${escapeHtml(p.description || "")}</small>
+          ${p.dsdt_warning ? `<span class="dsdt-warn-note">⚠ ${escapeHtml(p.dsdt_warning)}</span>` : ""}
+        </div>
+      </label>`
+    )
+    .join("");
+
+  list.querySelectorAll("input[data-acpi-idx]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      try {
+        const res = await api("/api/acpi/toggle", "POST", { index: Number(cb.dataset.acpiIdx), checked: cb.checked });
+        await refreshState();
+        if (res.data?.warning) {
+          showToast(`⚠ Peringatan DSDT (${res.data.name}): ${res.data.warning}`, "warn");
+        }
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+  });
+}
+
+function renderKexts() {
+  const st = appState;
+  const q = (document.getElementById("input-kext-search").value || "").toLowerCase();
+  const kexts = st.kexts || [];
+  const hidePlatKexts = document.getElementById("chk-hide-platform-kexts")?.checked ?? true;
+  const enabled = kexts.filter((k) => k.checked).length;
+  const platformFiltered = hidePlatKexts ? kexts.filter((k) => !k.platform_blocked || k.checked) : kexts;
+  const hiddenKextCount = kexts.length - platformFiltered.length;
+  document.getElementById("kext-count").textContent =
+    `${enabled} enabled` + (hiddenKextCount > 0 ? ` • ${hiddenKextCount} hidden (${st.effective_platform})` : "");
+
+  const da = st.dsdt_analysis;
+  const kextBanner = document.getElementById("dsdt-detect-banner-kext");
+  if (da) {
+    kextBanner.innerHTML = `<strong>DSDT Auto-Analysis (${escapeHtml(da.platform)}):</strong> Auto-selected ${
+      Object.keys(da.kexts || {}).length
+    } kext(s) from DSDT. <span class="muted">Note: Wi-Fi, Ethernet LAN, and exact dGPU PCI IDs still benefit from Report.json.</span>`;
+    kextBanner.classList.remove("hidden");
+  } else {
+    kextBanner.classList.add("hidden");
+  }
+
+  const filtered = platformFiltered.filter(
+    (k) => !q || k.name.toLowerCase().includes(q) || (k.description || "").toLowerCase().includes(q)
+  );
+  const list = document.getElementById("kexts-list");
+  list.innerHTML = filtered
+    .map(
+      (k) => `
+      <label class="check-item ${k.checked ? "checked" : ""} ${k.dsdt_warning ? "has-warning" : ""}">
+        <input type="checkbox" data-kext-idx="${k.index}" ${k.checked ? "checked" : ""} />
+        <div>
+          <strong>${escapeHtml(k.name)} ${!k.compatible ? '<span class="badge badge-warn">Incompatible</span>' : ""} ${
+            k.dsdt_warning ? '<span class="badge badge-warn">Tidak cocok DSDT</span>' : ""
+          }</strong>
+          <small>${escapeHtml(k.description || k.category || "")}</small>
+          ${k.dsdt_warning ? `<span class="dsdt-warn-note">⚠ ${escapeHtml(k.dsdt_warning)}</span>` : ""}
+        </div>
+      </label>`
+    )
+    .join("");
+
+  list.querySelectorAll("input[data-kext-idx]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      try {
+        const res = await api("/api/kext/toggle", "POST", { index: Number(cb.dataset.kextIdx), checked: cb.checked });
+        await refreshState();
+        const notes = [];
+        if (res.data?.auto_enabled?.length) notes.push(`+1 Paket: ${res.data.auto_enabled.join(", ")}`);
+        if (res.data?.auto_disabled?.length) notes.push(`-Konflik dimatikan: ${res.data.auto_disabled.join(", ")}`);
+        if (res.data?.warning) {
+          showToast(`⚠ Peringatan DSDT (${res.data.name}): ${res.data.warning}`, "warn");
+        } else if (notes.length) {
+          showToast(notes.join(" | "));
+        }
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+  });
+}
+
+function renderXhub() {
+  const xs = appState.xhub;
+  const acpiInput = document.getElementById("input-xhub-acpi");
+  const activeOrExtracted = (xs.acpi_paths && xs.acpi_paths[0]) || xs.extracted_acpi_dir || "";
+  if (acpiInput && !acpiInput.value.trim() && activeOrExtracted) {
+    acpiInput.value = activeOrExtracted;
+  }
+  document.getElementById("xhub-status-text").textContent = xs.acpi_label
+    ? `${xs.acpi_label} • ${xs.live_count} active, ${xs.ghost_count} ghost • iasl: ${xs.iasl_path ? "ready" : "not found"}`
+    : "No ACPI loaded yet. Load an ACPI folder or Hardware Report.";
+
+  document.getElementById("chk-show-ghosts").checked = !!xs.show_ghosts;
+  document.getElementById("chk-emit-disabled").checked = !!xs.emit_disabled;
+  document.getElementById("select-darwin-check").value = xs.darwin_check || "osi";
+
+  const ctrls = xs.controllers || [];
+  const sel = document.getElementById("select-xhub-controller");
+  if (selectedCtrlIdx >= ctrls.length) selectedCtrlIdx = 0;
+
+  sel.innerHTML = ctrls.length
+    ? ctrls
+        .map((c, idx) => {
+          const cnt = c.ports.filter((p) => p.keep).length;
+          return `<option value="${idx}" ${idx === selectedCtrlIdx ? "selected" : ""}>${c.path}.${c.hub} (${cnt}/15)</option>`;
+        })
+        .join("")
+    : `<option value="">No controllers</option>`;
+
+  const tbody = document.getElementById("xhub-ports-tbody");
+  const liveBadge = document.getElementById("xhub-live-badge");
+  const btBadge = document.getElementById("xhub-bt-badge");
+
+  if (!ctrls.length) {
+    liveBadge.textContent = "";
+    btBadge.classList.add("hidden");
+    tbody.innerHTML = `<tr><td colspan="6" class="muted center">Load ACPI tables or import USBMap/USBToolBox to view USB ports.</td></tr>`;
+    updatePortMeter(0);
+    return;
+  }
+
+  const c = ctrls[selectedCtrlIdx];
+  liveBadge.textContent = c.is_live ? "ACTIVE" : "OFFLINE / GHOST";
+  liveBadge.className = `badge ${c.is_live ? "badge-success" : "badge-warn"}`;
+  liveBadge.title = c.live_info || "";
+
+  if (c.bt_hint) {
+    btBadge.textContent = `Bluetooth Hint: ${c.bt_hint} → set 'internal'`;
+    btBadge.classList.remove("hidden");
+  } else {
+    btBadge.classList.add("hidden");
+  }
+
+  const keptCount = c.ports.filter((p) => p.keep).length;
+  updatePortMeter(keptCount);
+
+  const types = xs.port_types || [];
+  tbody.innerHTML = c.ports
+    .map((p, pIdx) => {
+      const oem = p.orig_connectable == null ? (p.upc_dynamic ? "dyn" : "?") : parseInt(p.orig_connectable, 16) ? "on" : "off";
+      return `
+        <tr class="${p.keep ? "selected-row" : ""}">
+          <td><input type="checkbox" data-p-keep="${pIdx}" ${p.keep ? "checked" : ""} /></td>
+          <td><strong>${escapeHtml(p.name)}</strong></td>
+          <td><input type="text" data-p-adr="${pIdx}" value="${escapeHtml(p.adr || "")}" placeholder="?" style="width:74px" /></td>
+          <td>
+            <select data-p-type="${pIdx}">
+              ${types.map((t) => `<option value="${t}" ${p.type === t ? "selected" : ""}>${t}</option>`).join("")}
+            </select>
+          </td>
+          <td><span class="badge">${oem}</span></td>
+          <td><input type="text" data-p-label="${pIdx}" value="${escapeHtml(p.label || "")}" placeholder="Description..." /></td>
+        </tr>`;
+    })
+    .join("");
+
+  tbody.querySelectorAll("input[data-p-keep]").forEach((el) => {
+    el.addEventListener("change", () => patchPort(Number(el.dataset.pKeep), { keep: el.checked }));
+  });
+  tbody.querySelectorAll("select[data-p-type]").forEach((el) => {
+    el.addEventListener("change", () => patchPort(Number(el.dataset.pType), { type: el.value }));
+  });
+  tbody.querySelectorAll("input[data-p-label]").forEach((el) => {
+    el.addEventListener("change", () => patchPort(Number(el.dataset.pLabel), { label: el.value }));
+  });
+  tbody.querySelectorAll("input[data-p-adr]").forEach((el) => {
+    el.addEventListener("change", () => patchPort(Number(el.dataset.pAdr), { adr: el.value }));
+  });
+}
+
+function updatePortMeter(count) {
+  const lbl = document.getElementById("port-count-label");
+  const fill = document.getElementById("port-meter-fill");
+  lbl.textContent = `${count} / 15 ports${count > 15 ? " (OVER LIMIT!)" : ""}`;
+  lbl.style.color = count > 15 ? "#fca5a5" : "";
+  fill.style.width = `${Math.min(100, (count / 15) * 100)}%`;
+  fill.classList.toggle("over", count > 15);
+}
+
+async function patchPort(portIdx, updates) {
+  try {
+    const res = await api("/api/xhub/port", "POST", { controller: selectedCtrlIdx, port: portIdx, updates });
+    appState.xhub = res.data;
+    renderXhub();
+    renderBuild();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+function renderBuild() {
+  const st = appState;
+  document.getElementById("build-summary-os").textContent = st.macos_name || "Not selected";
+  document.getElementById("build-summary-smbios").textContent = st.smbios_model || "—";
+
+  const enabledPatches = (st.acpi_patches || []).filter((p) => p.checked).length;
+  document.getElementById("build-summary-ssdt").textContent = `1 File (${st.unified_ssdt.name}.aml)`;
+  document.getElementById("build-summary-patches").textContent = `${enabledPatches} OpCore patch(es) + ${
+    st.xhub.include_in_build && st.xhub.controllers.length ? "XHUB USB Map" : "No XHUB"
+  }`;
+
+  const xhubActive = st.xhub.include_in_build && st.xhub.controllers.length > 0;
+  document.getElementById("build-summary-usb").textContent = xhubActive ? "Kext-less ACPI (XHUB)" : "Manual / Kext-based";
+  document.getElementById("build-summary-usb-sub").textContent = xhubActive
+    ? `${st.xhub.controllers.length} controller(s) merged into ${st.unified_ssdt.name}.aml`
+    : "Load ACPI in XHUB tab for automatic kext-less USB mapping";
+
+  const bs = st.build_status || {};
+  document.getElementById("build-step-text").textContent = bs.step || "Ready to build.";
+  document.getElementById("build-pct-text").textContent = `${bs.progress || 0}%`;
+  document.getElementById("build-progress-fill").style.width = `${bs.progress || 0}%`;
+  const hasBuildSource = Boolean(st.hardware_report_path || st.hardware_source === "dsdt");
+  document.getElementById("btn-start-build").disabled = !!bs.running || !hasBuildSource;
+
+  const resBox = document.getElementById("build-result-box");
+  if (bs.last_result) {
+    const r = bs.last_result;
+    resBox.innerHTML = `<strong>Build Successful!</strong><br/>
+      EFI Folder: <code>${escapeHtml(r.efi_dir)}</code><br/>
+      Single Unified SSDT: <code>${escapeHtml(r.unified_aml || "None")}</code><br/>
+      Merged Sources (${r.merged_ssdts.length}): ${escapeHtml(r.merged_ssdts.join(", ") || "None")}`;
+    resBox.classList.remove("hidden");
+  } else {
+    resBox.classList.add("hidden");
+  }
+
+  const errBox = document.getElementById("build-error-box");
+  if (bs.error) {
+    errBox.textContent = `Build Error: ${bs.error}`;
+    errBox.classList.remove("hidden");
+  } else {
+    errBox.classList.add("hidden");
+  }
+
+  const biosList = document.getElementById("bios-checklist");
+  const reqs = st.bios_requirements || [];
+  biosList.innerHTML = reqs.length
+    ? reqs.map((r) => `<li>${escapeHtml(r)}</li>`).join("")
+    : `<li class="muted">No special BIOS warnings detected (or Hardware Report not loaded).</li>`;
+
+  const piCard = document.getElementById("post-install-card");
+  const piBody = document.getElementById("post-install-body");
+  const guides = st.post_install_guides || [];
+  if (piCard && piBody) {
+    piCard.classList.remove("hidden");
+    piBody.innerHTML = guides.map((g) => `
+      <details class="ocat-preset-card" style="margin-bottom:8px;" ${g.active ? "open" : ""}>
+        <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;list-style:none;">
+          <strong style="font-size:13px;">
+            ${g.active ? '<span class="badge badge-ok" style="margin-right:6px;">ACTIVE</span>' : '<span class="badge badge-info" style="margin-right:6px;">GUIDE</span>'}
+            ${escapeHtml(g.title)}
+          </strong>
+          <a href="${escapeHtml(g.repo)}" target="_blank" rel="noopener" class="badge badge-info" style="text-decoration:none;" onclick="event.stopPropagation();">Referensi / Repo ↗</a>
+        </summary>
+        <ol style="margin:8px 0 2px 20px;padding:0;font-size:12.5px;line-height:1.6;">
+          ${(g.steps || []).map((s) => `<li>${escapeHtml(s)}</li>`).join("")}
+        </ol>
+      </details>
+    `).join("");
+  }
+
+  const logBox = document.getElementById("activity-log");
+  logBox.textContent = (st.logs || []).join("\n");
+  logBox.scrollTop = logBox.scrollHeight;
+
+  if (bs.running && !pollTimer) {
+    pollTimer = setInterval(refreshState, 1200);
+  } else if (!bs.running && pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// Event bindings
+document.getElementById("btn-export-report").addEventListener("click", async () => {
+  const isMac = appState?.platform === "darwin";
+  showToast(isMac ? "Scanning hardware from this Mac... please wait." : "Running Hardware Sniffer... please wait.");
+  try {
+    await api("/api/report/export", "POST", {});
+    await refreshState();
+    showToast(isMac ? "Hardware Mac berhasil di-scan & dianalisis!" : "Hardware Report exported & analyzed!");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-browse-report").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      title: "Select Hardware Report (Report.json)",
+      filetypes: [["JSON Files", "*.json"], ["All Files", "*.*"]],
+    });
+    if (res.path) {
+      document.getElementById("input-report-path").value = res.path;
+      await api("/api/report/load", "POST", { path: res.path });
+      await refreshState();
+      showToast("1× Load selesai: Hardware Report + ACPI + XHUB + PCI Cosmetic siap!");
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function loadAcpiFolderSmart(toastPrefix) {
+  try {
+    const xs = appState?.xhub || {};
+    const extracted = xs.extracted_acpi_dir || "";
+    const alreadyLoadedExtracted =
+      extracted &&
+      Array.isArray(xs.acpi_paths) &&
+      xs.acpi_paths.some((p) => String(p).toLowerCase() === extracted.toLowerCase());
+
+    if (extracted && !alreadyLoadedExtracted) {
+      document.getElementById("input-xhub-acpi").value = extracted;
+      const hwAcpiEl = document.getElementById("input-hw-acpi-path");
+      if (hwAcpiEl) hwAcpiEl.value = extracted;
+      await api("/api/xhub/load-acpi", "POST", { path: extracted });
+      await refreshState();
+      showToast(`${toastPrefix} (otomatis dari Extract ACPI Hardware: ${extracted})`);
+      return;
+    }
+
+    const res = await api("/api/browse", "POST", {
+      mode: "folder",
+      title: "Select ACPI / DSDT Folder (default: Extract ACPI Hardware)",
+      initialdir: extracted || undefined,
+    });
+    if (res.path) {
+      document.getElementById("input-xhub-acpi").value = res.path;
+      const hwAcpiEl = document.getElementById("input-hw-acpi-path");
+      if (hwAcpiEl) hwAcpiEl.value = res.path;
+      await api("/api/xhub/load-acpi", "POST", { path: res.path, allow_no_usb: true });
+      await refreshState();
+      showToast(toastPrefix);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+async function loadAcpiPathFromHardware(pathOrList, toastPrefix) {
+  const paths = Array.isArray(pathOrList)
+    ? pathOrList.map((p) => String(p || "").trim()).filter(Boolean)
+    : String(pathOrList || "")
+        .split(";")
+        .map((p) => p.trim())
+        .filter(Boolean);
+  if (!paths.length) return showToast("Masukkan path file .aml / .dsl atau folder ACPI terlebih dahulu.", true);
+  try {
+    const displayVal = paths.join(" ; ");
+    const hwAcpiEl = document.getElementById("input-hw-acpi-path");
+    const xhubAcpiEl = document.getElementById("input-xhub-acpi");
+    if (hwAcpiEl) hwAcpiEl.value = displayVal;
+    if (xhubAcpiEl) xhubAcpiEl.value = paths[0];
+    const out = await api("/api/xhub/load-acpi", "POST", { paths, allow_no_usb: true });
+    await refreshState();
+    const d = out.data || {};
+    const hubInfo = d.controllers_total ? `${d.controllers_total} USB hub` : "0 USB hub";
+    showToast(`${toastPrefix} (${d.tables_loaded || 0} table, ${hubInfo})`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+async function browseAcpiFileSmart(toastPrefix) {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      multiple: true,
+      title: "Select DSDT / SSDT File(s) (.aml or .dsl)",
+      filetypes: [
+        ["ACPI / DSDT Files", "*.aml *.dsl"],
+        ["AML Binary", "*.aml"],
+        ["DSL Source", "*.dsl"],
+        ["All Files", "*.*"],
+      ],
+    });
+    const picked = (res.paths && res.paths.length) ? res.paths : (res.path ? [res.path] : []);
+    if (picked.length) {
+      await loadAcpiPathFromHardware(picked, toastPrefix);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-browse-acpi-file").addEventListener("click", () => {
+  browseAcpiFileSmart("File AML/DSL berhasil dimuat");
+});
+
+document.getElementById("btn-hw-browse-aml").addEventListener("click", () => {
+  browseAcpiFileSmart("File AML/DSL berhasil dimuat");
+});
+
+document.getElementById("btn-hw-load-acpi").addEventListener("click", () => {
+  const path = document.getElementById("input-hw-acpi-path").value.trim();
+  loadAcpiPathFromHardware(path, "File AML/DSL berhasil dimuat");
+});
+
+document.getElementById("input-hw-acpi-path").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    document.getElementById("btn-hw-load-acpi").click();
+  }
+});
+
+document.getElementById("btn-browse-acpi-shared").addEventListener("click", () => {
+  loadAcpiFolderSmart("1× Load DSDT selesai: OpCore + XHUB + PCI Cosmetic terisi otomatis!");
+});
+
+document.getElementById("btn-load-report").addEventListener("click", async () => {
+  const path = document.getElementById("input-report-path").value.trim();
+  if (!path) return showToast("Please enter a path to Report.json", true);
+  try {
+    await api("/api/report/load", "POST", { path });
+    await refreshState();
+    showToast("Hardware Report loaded!");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("select-macos").addEventListener("change", async (ev) => {
+  try {
+    await api("/api/macos/select", "POST", { version: ev.target.value });
+    await refreshState();
+    showToast("Target macOS updated.");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("select-smbios").addEventListener("change", async (ev) => {
+  try {
+    await api("/api/smbios/select", "POST", { model: ev.target.value });
+    await refreshState();
+    showToast("SMBIOS updated.");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-import-smbios").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      title: "Select OLD OpenCore config.plist to copy SMBIOS from",
+      filetypes: [["OpenCore Config", "*.plist"], ["All Files", "*.*"]],
+    });
+    if (res.path) {
+      await api("/api/smbios/import", "POST", { path: res.path });
+      await refreshState();
+      showToast("SMBIOS lama berhasil di-import! Akan otomatis dipakai saat Build EFI.");
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-apply-smbios-now").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      title: "Select NEW OpenCore config.plist (Cancel to apply to Results/EFI/OC/config.plist)",
+      filetypes: [["OpenCore Config", "*.plist"], ["All Files", "*.*"]],
+    });
+    const out = await api("/api/smbios/apply-to-plist", "POST", { target_path: res.path || "" });
+    await refreshState();
+    showToast(`SMBIOS berhasil disalin ke ${out.data.target_plist}!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-clear-smbios").addEventListener("click", async () => {
+  try {
+    await api("/api/smbios/clear", "POST", {});
+    await refreshState();
+    showToast("SMBIOS lama di-reset (Build EFI akan generate SMBIOS baru).");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("input-kext-search").addEventListener("input", renderKexts);
+document.getElementById("chk-hide-platform-acpi").addEventListener("change", renderAcpi);
+document.getElementById("chk-hide-platform-kexts").addEventListener("change", renderKexts);
+
+document.getElementById("select-platform-mode").addEventListener("change", async (ev) => {
+  try {
+    await api("/api/platform/select", "POST", { mode: ev.target.value });
+    await refreshState();
+    showToast(`Target platform set to ${ev.target.value}.`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function runDsdtAutoDetect(applyPatches, applyKexts) {
+  try {
+    const res = await api("/api/dsdt/auto-detect", "POST", {
+      apply_patches: applyPatches,
+      apply_kexts: applyKexts,
+    });
+    await refreshState();
+    showToast(`DSDT Auto-Detect (${res.data.platform}) applied!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-dsdt-auto-acpi").addEventListener("click", () => runDsdtAutoDetect(true, false));
+document.getElementById("btn-dsdt-auto-kext").addEventListener("click", () => runDsdtAutoDetect(false, true));
+
+document.getElementById("btn-save-unified-settings").addEventListener("click", async () => {
+  try {
+    await api("/api/settings/unified", "POST", {
+      name: document.getElementById("input-ssdt-name").value,
+      oem_id: document.getElementById("input-oem-id").value,
+      table_id: document.getElementById("input-table-id").value,
+      include_xhub: document.getElementById("chk-include-xhub").checked,
+      clean_usb_kexts: document.getElementById("chk-clean-usb-kexts").checked,
+    });
+    await refreshState();
+    showToast("Unified Single-SSDT settings saved.");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// XHUB events
+document.getElementById("btn-browse-acpi").addEventListener("click", () => {
+  loadAcpiFolderSmart("ACPI tables scanned!");
+});
+
+document.getElementById("btn-load-xhub-acpi").addEventListener("click", async () => {
+  let path = document.getElementById("input-xhub-acpi").value.trim();
+  if (!path && appState?.xhub?.extracted_acpi_dir) {
+    path = appState.xhub.extracted_acpi_dir;
+    document.getElementById("input-xhub-acpi").value = path;
+  }
+  if (!path) return showToast("Enter an ACPI folder or DSDT/SSDT path.", true);
+  try {
+    await api("/api/xhub/load-acpi", "POST", { path });
+    await refreshState();
+    showToast("ACPI tables scanned!");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-load-saved-ports").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/xhub/import", "POST", { path: "" });
+    await refreshState();
+    const d = res.data;
+    showToast(
+      d.matched !== undefined
+        ? `Loaded Saved ports.json: ${d.matched} port aktif berhasil dipulihkan!`
+        : `Loaded Saved ports.json (${d.controllers || 0} controller).`
+    );
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-import-portmap").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      title: "Import ports.json / USBMap (.plist) / USBToolBox (usb.json)",
+      filetypes: [["Port Maps", "*.json *.plist"], ["All Files", "*.*"]],
+    });
+    if (res.path) {
+      const out = await api("/api/xhub/import", "POST", { path: res.path });
+      await refreshState();
+      const d = out.data;
+      showToast(
+        d.matched !== undefined
+          ? `Imported! ${d.matched} port aktif berhasil dipulihkan.`
+          : `Port map imported (${d.controllers || 0} controller).`
+      );
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-save-ports-json").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/xhub/save-json", "POST", {});
+    showToast(`Saved: ${res.path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("select-xhub-controller").addEventListener("change", (ev) => {
+  selectedCtrlIdx = Number(ev.target.value) || 0;
+  renderXhub();
+});
+
+document.getElementById("chk-show-ghosts").addEventListener("change", async (ev) => {
+  await api("/api/xhub/options", "POST", { show_ghosts: ev.target.checked });
+  await refreshState();
+});
+document.getElementById("chk-emit-disabled").addEventListener("change", async (ev) => {
+  await api("/api/xhub/options", "POST", { emit_disabled: ev.target.checked });
+  await refreshState();
+});
+document.getElementById("select-darwin-check").addEventListener("change", async (ev) => {
+  await api("/api/xhub/options", "POST", { darwin_check: ev.target.value });
+  await refreshState();
+});
+
+document.getElementById("btn-infer-adr").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/xhub/infer-adr", "POST", { controller: selectedCtrlIdx });
+    await refreshState();
+    showToast(`Inferred _ADR for ${res.data.filled.length} port(s).`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-preview-dsl").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/xhub/preview");
+    const d = res.data;
+    const card = document.getElementById("xhub-dsl-preview-card");
+    const code = document.getElementById("xhub-dsl-code");
+    code.textContent = d.errors?.length ? `ERRORS:\n${d.errors.join("\n")}` : d.dsl;
+    card.classList.remove("hidden");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+document.getElementById("btn-close-preview").addEventListener("click", () => {
+  document.getElementById("xhub-dsl-preview-card").classList.add("hidden");
+});
+
+document.getElementById("btn-browse-efi").addEventListener("click", async () => {
+  const res = await api("/api/browse", "POST", { mode: "folder", title: "Select OpenCore EFI or EFI/OC Folder" });
+  if (res.path) document.getElementById("input-install-efi").value = res.path;
+});
+
+document.getElementById("btn-xhub-compile").addEventListener("click", async () => {
+  const efiDir = document.getElementById("input-install-efi").value.trim();
+  try {
+    const res = await api("/api/xhub/generate", "POST", { efi_dir: efiDir, merge_single: true });
+    await refreshState();
+    showToast(res.data.install ? `Installed single SSDT: ${res.data.install.installed_aml}` : `Compiled: ${res.data.aml_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// Standalone Merger events
+document.getElementById("btn-browse-merge-src").addEventListener("click", async () => {
+  const res = await api("/api/browse", "POST", { mode: "folder", title: "Select Folder with SSDT/DSDT (.dsl / .aml)" });
+  if (res.path) document.getElementById("input-merge-source").value = res.path;
+});
+
+document.getElementById("btn-run-merge").addEventListener("click", async () => {
+  const src = document.getElementById("input-merge-source").value.trim();
+  if (!src) return showToast("Select a source folder first.", true);
+  try {
+    const res = await api("/api/merger/merge", "POST", {
+      path: src,
+      output_name: document.getElementById("input-merge-outname").value.trim() || "SSDT-UNIFIED",
+      output_dir: document.getElementById("input-merge-outdir").value.trim() || null,
+    });
+    const out = document.getElementById("merge-output-log");
+    out.textContent = JSON.stringify(res.data, null, 2);
+    out.classList.remove("hidden");
+    showToast(`Merged ${res.data.merged_sources.length} file(s) into 1 unified SSDT!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// Build EFI events
+document.getElementById("btn-start-build").addEventListener("click", async () => {
+  try {
+    await api("/api/build/start", "POST", {});
+    await refreshState();
+    showToast("Started Unified OpenCore EFI build...");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-open-results").addEventListener("click", async () => {
+  await api("/api/open-folder", "POST", {});
+});
+
+function renderPciCosmetic() {
+  const pc = appState.pci_cosmetic || {};
+  const scanBtn = document.getElementById("btn-pci-scan-win");
+  if (scanBtn) {
+    const canLivePci = Boolean(appState.is_windows || appState.platform === "darwin");
+    scanBtn.classList.toggle("hidden", !canLivePci);
+    scanBtn.textContent = appState.platform === "darwin" ? "Scan Mac PCI" : "Scan Windows PCI";
+  }
+  const pciDsdtInput = document.getElementById("input-pci-dsdt-path");
+  const activeAcpiPath = (appState.xhub?.acpi_paths && appState.xhub.acpi_paths[0]) || "";
+  if (pciDsdtInput && activeAcpiPath && document.activeElement !== pciDsdtInput) {
+    pciDsdtInput.value = activeAcpiPath;
+  }
+  document.getElementById("chk-pci-include").checked = !!pc.include_in_build;
+  document.getElementById("chk-pci-separate").checked = !!pc.separate_ssdt;
+  document.getElementById("chk-pci-only-unsupported").checked = !!pc.only_unsupported;
+
+  const devs = pc.devices || [];
+  document.getElementById("pci-status-text").textContent = devs.length
+    ? `${pc.total_count} device(s) • ${pc.ssdt_count || 0} Direct _DSM • ${pc.replace_count || 0} Replacement • ${pc.child_count || 0} Child Endpoint • ${pc.conflict_count || 0} blocked`
+    : "No PCI devices scanned yet. Load DSDT (.aml/.dsl) atau Load from Report.json.";
+
+  const tbody = document.getElementById("pci-devices-tbody");
+  if (!devs.length) {
+    tbody.innerHTML = `<tr><td colspan="6" class="muted center">Load file DSDT (.aml / .dsl) atau Report.json untuk menampilkan perangkat PCI.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = devs
+    .map((d, idx) => {
+      const canEnable = d.can_enable !== false;
+      const badge = !canEnable
+        ? `<span class="badge badge-danger" title="${escapeHtml(d.conflict_reason)}">Blocked</span>`
+        : d.injection_mode === "device_properties"
+        ? `<span class="badge badge-info" title="${escapeHtml(d.conflict_reason)}">Safe DeviceProperties</span>`
+        : d.injection_mode === "acpi_xhci_dsm"
+        ? `<span class="badge badge-success" title="${escapeHtml(d.conflict_reason)}">Full SSDT • XHCI Safe</span>`
+        : d.injection_mode === "acpi_gpu_switch"
+        ? `<span class="badge badge-success" title="${escapeHtml(d.conflict_reason)}">Full SSDT • GPU (${escapeHtml(d.target_device_name)})</span>`
+        : d.injection_mode === "acpi_new"
+        ? `<span class="badge badge-success" title="${escapeHtml(d.conflict_reason)}">Full SSDT • New (${escapeHtml(d.target_device_name)})</span>`
+        : d.injection_mode === "acpi_child"
+        ? `<span class="badge badge-info" title="${escapeHtml(d.conflict_reason)}">Full SSDT • Child (${escapeHtml(d.target_device_name)})</span>`
+        : d.injection_mode === "acpi_replace"
+        ? `<span class="badge badge-warn" title="${escapeHtml(d.conflict_reason)}">Full SSDT • Replace (${escapeHtml(d.target_device_name)})</span>`
+        : d.unsupported_in_macos
+        ? `<span class="badge badge-info">Full SSDT (_DSM) • Unsupported</span>`
+        : `<span class="badge badge-success">Full SSDT (_DSM) • Supported</span>`;
+      return `
+        <tr class="${d.enabled && canEnable ? "selected-row" : ""}">
+          <td><input type="checkbox" data-pci-en="${idx}" ${d.enabled && canEnable ? "checked" : ""} ${!canEnable ? "disabled" : ""} /></td>
+          <td><code>${escapeHtml(d.acpi_path || "—")}</code><br/><small class="muted">${escapeHtml(d.device_path || "")}</small></td>
+          <td><input type="text" data-pci-name="${idx}" value="${escapeHtml(d.name || "")}" /></td>
+          <td><input type="text" data-pci-type="${idx}" value="${escapeHtml(d.device_type || "")}" /></td>
+          <td><input type="text" data-pci-slot="${idx}" value="${escapeHtml(d.slot_name || "")}" /></td>
+          <td>${badge}${d.conflict_reason ? `<br/><small class="muted">${escapeHtml(d.conflict_reason)}</small>` : ""}</td>
+        </tr>`;
+    })
+    .join("");
+
+  tbody.querySelectorAll("input[data-pci-en]").forEach((el) => {
+    el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciEn), { enabled: el.checked }));
+  });
+  tbody.querySelectorAll("input[data-pci-name]").forEach((el) => {
+    el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciName), { name: el.value }));
+  });
+  tbody.querySelectorAll("input[data-pci-type]").forEach((el) => {
+    el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciType), { device_type: el.value }));
+  });
+  tbody.querySelectorAll("input[data-pci-slot]").forEach((el) => {
+    el.addEventListener("change", () => patchPciDevice(Number(el.dataset.pciSlot), { slot_name: el.value }));
+  });
+}
+
+async function patchPciDevice(idx, updates) {
+  try {
+    const res = await api("/api/pci-cosmetic/device", "POST", { index: idx, updates });
+    appState.pci_cosmetic = res.data;
+    renderPciCosmetic();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+// PCI Cosmetic SSDT events
+document.getElementById("btn-pci-scan-win").addEventListener("click", async () => {
+  const isMac = appState?.platform === "darwin";
+  try {
+    showToast(isMac ? "Scanning live Mac PCI devices..." : "Scanning Windows PCI devices...");
+    await api("/api/pci-cosmetic/scan-windows", "POST", {
+      only_unsupported: document.getElementById("chk-pci-only-unsupported").checked,
+    });
+    await refreshState();
+    showToast(isMac ? "Mac PCI scan complete!" : "Windows PCI scan complete!");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function loadPciDsdtPath(pathOrList) {
+  const paths = Array.isArray(pathOrList)
+    ? pathOrList.map((p) => String(p || "").trim()).filter(Boolean)
+    : String(pathOrList || "")
+        .split(";")
+        .map((p) => p.trim())
+        .filter(Boolean);
+  try {
+    showToast("Memuat DSDT untuk PCI Cosmetic SSDT...");
+    const out = await api("/api/pci-cosmetic/load-dsdt", "POST", {
+      paths,
+      only_unsupported: document.getElementById("chk-pci-only-unsupported").checked,
+    });
+    await refreshState();
+    const total = out.data?.total_count || 0;
+    showToast(`DSDT berhasil dimuat: ${total} PCI device terdeteksi untuk PCI Cosmetic SSDT!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+async function browsePciDsdtFile() {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      multiple: true,
+      title: "Select DSDT / SSDT File(s) (.aml or .dsl) for PCI Cosmetic SSDT",
+      filetypes: [
+        ["ACPI / DSDT Files", "*.aml *.dsl"],
+        ["AML Binary", "*.aml"],
+        ["DSL Source", "*.dsl"],
+        ["All Files", "*.*"],
+      ],
+    });
+    const picked = (res.paths && res.paths.length) ? res.paths : (res.path ? [res.path] : []);
+    if (picked.length) {
+      const inp = document.getElementById("input-pci-dsdt-path");
+      if (inp) inp.value = picked.join(" ; ");
+      await loadPciDsdtPath(picked);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-pci-load-dsdt").addEventListener("click", browsePciDsdtFile);
+document.getElementById("btn-pci-browse-dsdt").addEventListener("click", browsePciDsdtFile);
+document.getElementById("btn-pci-scan-dsdt").addEventListener("click", () => {
+  const path = document.getElementById("input-pci-dsdt-path").value.trim();
+  loadPciDsdtPath(path);
+});
+document.getElementById("input-pci-dsdt-path").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    document.getElementById("btn-pci-scan-dsdt").click();
+  }
+});
+
+document.getElementById("btn-pci-scan-report").addEventListener("click", async () => {
+  try {
+    await api("/api/pci-cosmetic/scan-report", "POST", {
+      only_unsupported: document.getElementById("chk-pci-only-unsupported").checked,
+    });
+    await refreshState();
+    showToast("Loaded PCI cosmetic devices from Report.json.");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-pci-enable-all").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/pci-cosmetic/enable-all", "POST", { enabled: true });
+    await refreshState();
+    showToast(`Enabled ${res.data.enabled_count} Full-SSDT device(s) (${res.data.ssdt_count} direct + ${res.data.rename_count} _DSM→XDSM).`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("chk-pci-include").addEventListener("change", async (ev) => {
+  await api("/api/pci-cosmetic/options", "POST", { include_in_build: ev.target.checked });
+  await refreshState();
+});
+document.getElementById("chk-pci-separate").addEventListener("change", async (ev) => {
+  await api("/api/pci-cosmetic/options", "POST", { separate_ssdt: ev.target.checked });
+  await refreshState();
+});
+document.getElementById("chk-pci-only-unsupported").addEventListener("change", async (ev) => {
+  await api("/api/pci-cosmetic/options", "POST", { only_unsupported: ev.target.checked });
+  await refreshState();
+});
+
+document.getElementById("btn-pci-preview").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/pci-cosmetic/preview");
+    const d = res.data;
+    const card = document.getElementById("pci-dsl-preview-card");
+    const code = document.getElementById("pci-dsl-code");
+    code.textContent = d.dsl || "// No enabled conflict-free PCI cosmetic devices.";
+    card.classList.remove("hidden");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+document.getElementById("btn-pci-close-preview").addEventListener("click", () => {
+  document.getElementById("pci-dsl-preview-card").classList.add("hidden");
+});
+
+document.getElementById("btn-pci-export").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/pci-cosmetic/generate", "POST", {});
+    await refreshState();
+    showToast(`Exported SSDT-PCICOSM.aml (${res.data.included_count} device(s)) -> ${res.data.aml_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// =========================================================================
+// OCAT Config Studio (Authentic OCAuxiliaryTools Desktop UI)
+// =========================================================================
+
+let ocatState = null;
+let ocatSection = "ACPI";
+let ocatSubTab = "Add";
+let ocatSelectedMaster = "";
+let ocatSelectedRow = -1;
+let ocatDirty = false;
+
+const OCAT_SUBTAB_ORDER = {
+  ACPI: ["Add", "Delete", "Patch", "Quirks"],
+  Booter: ["MmioWhitelist", "Patch", "Quirks"],
+  DeviceProperties: ["Add", "Delete"],
+  Kernel: ["Add", "Block", "Emulate", "Force", "Patch", "Quirks", "Scheme"],
+  Misc: ["BlessOverride", "Boot", "Debug", "Entries", "Security", "Serial", "Tools"],
+  NVRAM: ["Add", "Delete", "LegacySchema", "General"],
+  PlatformInfo: ["Generic", "DataHub", "PlatformNVRAM", "SMBIOS", "General"],
+  UEFI: ["Drivers", "APFS", "AppleInput", "Audio", "Input", "Output", "ProtocolOverrides", "Quirks", "ReservedMemory", "General"],
+};
+
+function switchOcatView(viewName) {
+  document.querySelectorAll(".ocat-mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.ocatView === viewName);
+  });
+  document.querySelectorAll(".ocat-view").forEach((v) => v.classList.remove("active"));
+  const target = document.getElementById(`ocat-view-${viewName}`);
+  if (target) target.classList.add("active");
+}
+
+function setOcatDirty(flag) {
+  ocatDirty = flag;
+  const el = document.getElementById("ocat-dirty-hint");
+  if (el) el.textContent = flag ? "● Unsaved — click Save" : "";
+}
+
+async function loadOcatState() {
+  try {
+    const res = await api("/api/ocat/state");
+    ocatState = res.data;
+    setOcatDirty(false);
+    renderOcatAll();
+  } catch (e) {
+    console.warn("OCAT state load skipped:", e.message);
+  }
+}
+
+function renderOcatAll() {
+  if (!ocatState) return;
+  const pathInput = document.getElementById("input-ocat-path");
+  if (pathInput && ocatState.config_path) pathInput.value = ocatState.config_path;
+
+  const ocVerBadge = document.getElementById("ocat-badge-ocver");
+  if (ocVerBadge) ocVerBadge.textContent = `OC ${ocatState.cached_oc_version || "1.0.9"}`;
+
+  const val = ocatState.validation || {};
+  const valText = document.getElementById("ocat-badge-validate");
+  const valPill = document.getElementById("btn-ocat-validate-pill");
+  const valDot = document.getElementById("ocat-val-dot");
+  if (valText && valPill && valDot) {
+    if (!ocatState.loaded) {
+      valText.textContent = "ocvalidate: —";
+      valPill.className = "ocat-validate-pill";
+      valDot.className = "ocat-dot";
+    } else if (val.ok) {
+      valText.textContent = "No issues found";
+      valPill.className = "ocat-validate-pill ok";
+      valDot.className = "ocat-dot ok";
+    } else {
+      valText.textContent = `${val.issue_count || 1} issue(s) found`;
+      valPill.className = "ocat-validate-pill err";
+      valDot.className = "ocat-dot miss";
+    }
+  }
+
+  const aud = ocatState.audit || {};
+  const audBadge = document.getElementById("ocat-badge-audit");
+  if (audBadge && ocatState.loaded) {
+    const miss = (aud.acpi?.missing || 0) + (aud.kexts?.missing || 0) + (aud.drivers?.missing || 0) + (aud.tools?.missing || 0);
+    const untr = (aud.acpi?.untracked?.length || 0) + (aud.kexts?.untracked?.length || 0) + (aud.drivers?.untracked?.length || 0) + (aud.tools?.untracked?.length || 0);
+    audBadge.textContent = miss === 0 ? `EFI OK (${untr} untracked)` : `EFI: ${miss} missing, ${untr} untracked`;
+  }
+
+  const valLog = document.getElementById("ocat-validate-log");
+  if (valLog) {
+    valLog.textContent = val.raw || (ocatState.loaded ? "No validation output." : "Load a config.plist to run ocvalidate.");
+  }
+
+  renderOcatEditor();
+  renderOcatAudit();
+  renderOcatPresets();
+}
+
+function _ocatAuditMap(sec, subKey) {
+  const aud = ocatState?.audit || {};
+  let bucket = null;
+  if (sec === "ACPI" && subKey === "Add") bucket = aud.acpi;
+  else if (sec === "Kernel" && subKey === "Add") bucket = aud.kexts;
+  else if (sec === "UEFI" && subKey === "Drivers") bucket = aud.drivers;
+  else if (sec === "Misc" && subKey === "Tools") bucket = aud.tools;
+  if (!bucket || !bucket.items) return null;
+  const map = {};
+  for (const it of bucket.items) map[it.index] = it.exists;
+  return map;
+}
+
+function _getSectionSubTabs(secObj) {
+  const order = OCAT_SUBTAB_ORDER[ocatSection] || [];
+  const complexKeys = [];
+  let hasScalars = false;
+  for (const [k, v] of Object.entries(secObj)) {
+    if (v !== null && typeof v === "object" && !("__plist_data__" in v) && !("__plist_date__" in v)) {
+      complexKeys.push(k);
+    } else {
+      hasScalars = true;
+    }
+  }
+  const tabs = [
+    ...order.filter((k) => complexKeys.includes(k)),
+    ...complexKeys.filter((k) => !order.includes(k)),
+  ];
+  if (hasScalars) tabs.push("General");
+  return tabs;
+}
+
+function renderOcatEditor() {
+  const tabsBar = document.getElementById("ocat-inner-tabs");
+  const body = document.getElementById("ocat-editor-body");
+  if (!body || !tabsBar) return;
+
+  if (!ocatState || !ocatState.loaded || !ocatState.config) {
+    tabsBar.innerHTML = "";
+    body.innerHTML = `<p class="muted center" style="padding:36px;">Load a <code>config.plist</code> above to open the OCAuxiliaryTools editor.</p>`;
+    return;
+  }
+
+  const secObj = ocatState.config[ocatSection];
+  if (!secObj || typeof secObj !== "object") {
+    tabsBar.innerHTML = "";
+    body.innerHTML = `<p class="muted center">Section <code>${escapeHtml(ocatSection)}</code> is empty.</p>`;
+    return;
+  }
+
+  const subTabs = _getSectionSubTabs(secObj);
+  if (!subTabs.includes(ocatSubTab)) {
+    ocatSubTab = subTabs[0] || "";
+    ocatSelectedRow = -1;
+    ocatSelectedMaster = "";
+  }
+
+  // Render horizontal OCAT sub-tabs
+  tabsBar.innerHTML = "";
+  for (const t of subTabs) {
+    const btn = document.createElement("button");
+    btn.className = "ocat-inner-tab" + (t === ocatSubTab ? " active" : "");
+    const val = t === "General" ? null : secObj[t];
+    const cnt = Array.isArray(val) ? ` (${val.length})` : "";
+    btn.textContent = `${t}${cnt}`;
+    btn.onclick = () => {
+      ocatSubTab = t;
+      ocatSelectedRow = -1;
+      ocatSelectedMaster = "";
+      renderOcatEditor();
+    };
+    tabsBar.appendChild(btn);
+  }
+
+  const q = (document.getElementById("input-ocat-search")?.value || "").trim().toLowerCase();
+  body.innerHTML = "";
+
+  if (ocatSubTab === "General") {
+    const scalars = Object.entries(secObj).filter(([k, v]) => {
+      const isScalar = v === null || typeof v !== "object" || "__plist_data__" in v || "__plist_date__" in v;
+      return isScalar && (!q || k.toLowerCase().includes(q) || JSON.stringify(v).toLowerCase().includes(q));
+    });
+    body.appendChild(_buildQuirksOrKvPanel(secObj, scalars, false));
+    return;
+  }
+
+  const subVal = secObj[ocatSubTab];
+  if (Array.isArray(subVal)) {
+    body.appendChild(_buildOcatTablePanel(ocatSection, ocatSubTab, subVal, q));
+  } else if (subVal && typeof subVal === "object") {
+    // Master-detail 2-pane layout for DeviceProperties.Add/Delete & NVRAM.Add/Delete/LegacySchema
+    const isMasterDetail =
+      (ocatSection === "DeviceProperties" && (ocatSubTab === "Add" || ocatSubTab === "Delete")) ||
+      (ocatSection === "NVRAM" && (ocatSubTab === "Add" || ocatSubTab === "Delete" || ocatSubTab === "LegacySchema"));
+    if (isMasterDetail) {
+      body.appendChild(_buildMasterDetailPanel(ocatSection, ocatSubTab, subVal, q));
+    } else {
+      const entries = Object.entries(subVal).filter(([k, v]) => !q || k.toLowerCase().includes(q) || JSON.stringify(v).toLowerCase().includes(q));
+      body.appendChild(_buildQuirksOrKvPanel(subVal, entries, false));
+    }
+  }
+}
+
+function _buildQuirksOrKvPanel(targetObj, entries, allowAddKey) {
+  const wrap = document.createElement("div");
+  const grid = document.createElement("div");
+  grid.className = "ocat-quirks-grid";
+
+  for (const [k, v] of entries) {
+    const cell = document.createElement("div");
+    cell.className = "ocat-quirk-cell";
+
+    if (typeof v === "boolean") {
+      const lbl = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = v;
+      cb.onchange = () => {
+        targetObj[k] = cb.checked;
+        setOcatDirty(true);
+      };
+      lbl.append(cb, document.createTextNode(k));
+      lbl.title = k;
+      cell.appendChild(lbl);
+    } else {
+      const lbl = document.createElement("label");
+      lbl.textContent = k;
+      lbl.title = k;
+      cell.appendChild(lbl);
+
+      if (typeof v === "number") {
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.value = v;
+        inp.onchange = () => {
+          targetObj[k] = Number(inp.value) || 0;
+          setOcatDirty(true);
+        };
+        cell.appendChild(inp);
+      } else if (v && typeof v === "object" && "__plist_data__" in v) {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.value = v.__plist_data__ || "";
+        inp.placeholder = "HEX";
+        inp.title = "Hexadecimal <data>";
+        inp.onchange = () => {
+          targetObj[k] = { __plist_data__: inp.value.replace(/[^0-9a-fA-F]/g, "").toUpperCase() };
+          setOcatDirty(true);
+        };
+        cell.appendChild(inp);
+      } else if (Array.isArray(v)) {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.value = v.join(", ");
+        inp.onchange = () => {
+          targetObj[k] = inp.value.split(",").map((s) => s.trim()).filter(Boolean);
+          setOcatDirty(true);
+        };
+        cell.appendChild(inp);
+      } else {
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.value = v == null ? "" : String(v);
+        inp.onchange = () => {
+          targetObj[k] = inp.value;
+          setOcatDirty(true);
+        };
+        cell.appendChild(inp);
+      }
+    }
+    grid.appendChild(cell);
+  }
+  wrap.appendChild(grid);
+
+  if (allowAddKey) {
+    const footer = document.createElement("div");
+    footer.className = "ocat-table-footer";
+    footer.style.marginTop = "10px";
+    const addBtn = document.createElement("button");
+    addBtn.className = "btn btn-sm btn-secondary";
+    addBtn.textContent = "+ Add Key";
+    addBtn.onclick = () => {
+      const k = prompt("New property/variable key:");
+      if (!k) return;
+      targetObj[k] = "";
+      setOcatDirty(true);
+      renderOcatEditor();
+    };
+    footer.appendChild(addBtn);
+    wrap.appendChild(footer);
+  }
+  return wrap;
+}
+
+function _buildMasterDetailPanel(sec, subKey, dictObj, q) {
+  const keys = Object.keys(dictObj);
+  if (!ocatSelectedMaster || !(ocatSelectedMaster in dictObj)) {
+    ocatSelectedMaster = keys[0] || "";
+  }
+
+  const container = document.createElement("div");
+  container.className = "ocat-master-detail";
+
+  // Left pane: Devices (DeviceProperties) or GUIDs (NVRAM)
+  const left = document.createElement("div");
+  left.className = "ocat-master-list";
+  const head = document.createElement("div");
+  head.className = "ocat-master-head";
+  head.innerHTML = `<span>${sec === "NVRAM" ? "UUIDs / GUIDs" : "Devices"} (${keys.length})</span>`;
+  const addMasterBtn = document.createElement("button");
+  addMasterBtn.className = "btn btn-sm btn-secondary";
+  addMasterBtn.textContent = "+";
+  addMasterBtn.title = sec === "NVRAM" ? "Add GUID" : "Add PCI Device Path";
+  addMasterBtn.onclick = () => {
+    const nk = prompt(sec === "NVRAM" ? "Enter NVRAM GUID:" : "Enter PCI Device Path (e.g. PciRoot(0x0)/Pci(0x1F,0x3)):");
+    if (!nk) return;
+    dictObj[nk] = subKey === "Delete" || subKey === "LegacySchema" ? [] : {};
+    ocatSelectedMaster = nk;
+    setOcatDirty(true);
+    renderOcatEditor();
+  };
+  head.appendChild(addMasterBtn);
+  left.appendChild(head);
+
+  const itemsWrap = document.createElement("div");
+  itemsWrap.className = "ocat-master-items";
+  for (const mk of keys) {
+    const btn = document.createElement("button");
+    btn.className = "ocat-master-item" + (mk === ocatSelectedMaster ? " active" : "");
+    const span = document.createElement("span");
+    span.textContent = mk;
+    span.style.overflow = "hidden";
+    span.style.textOverflow = "ellipsis";
+    const del = document.createElement("span");
+    del.textContent = "✕";
+    del.style.opacity = "0.6";
+    del.onclick = (ev) => {
+      ev.stopPropagation();
+      delete dictObj[mk];
+      if (ocatSelectedMaster === mk) ocatSelectedMaster = "";
+      setOcatDirty(true);
+      renderOcatEditor();
+    };
+    btn.append(span, del);
+    btn.onclick = () => {
+      ocatSelectedMaster = mk;
+      renderOcatEditor();
+    };
+    itemsWrap.appendChild(btn);
+  }
+  left.appendChild(itemsWrap);
+  container.appendChild(left);
+
+  // Right pane: Properties / Variables of selected Device or GUID
+  const right = document.createElement("div");
+  right.className = "ocat-detail-pane";
+  if (!ocatSelectedMaster) {
+    right.innerHTML = `<p class="muted small">Empty. Click <strong>+</strong> on the left to add an entry.</p>`;
+  } else {
+    const selVal = dictObj[ocatSelectedMaster];
+    const title = document.createElement("div");
+    title.style.cssText = "font-size:12px;font-family:monospace;color:#93c5fd;margin-bottom:8px;font-weight:600;";
+    title.textContent = ocatSelectedMaster;
+    right.appendChild(title);
+
+    if (Array.isArray(selVal)) {
+      const listDiv = document.createElement("div");
+      listDiv.style.cssText = "display:flex;flex-direction:column;gap:5px;";
+      selVal.forEach((sv, idx) => {
+        const row = document.createElement("div");
+        row.style.cssText = "display:flex;gap:6px;";
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "ocat-row-input";
+        inp.value = String(sv);
+        inp.onchange = () => {
+          selVal[idx] = inp.value;
+          setOcatDirty(true);
+        };
+        const rm = document.createElement("button");
+        rm.className = "btn btn-sm btn-secondary";
+        rm.textContent = "✕";
+        rm.onclick = () => {
+          selVal.splice(idx, 1);
+          setOcatDirty(true);
+          renderOcatEditor();
+        };
+        row.append(inp, rm);
+        listDiv.appendChild(row);
+      });
+      const addItem = document.createElement("button");
+      addItem.className = "btn btn-sm btn-secondary";
+      addItem.style.marginTop = "8px";
+      addItem.textContent = "+ Add Variable";
+      addItem.onclick = () => {
+        selVal.push("");
+        setOcatDirty(true);
+        renderOcatEditor();
+      };
+      right.append(listDiv, addItem);
+    } else if (selVal && typeof selVal === "object") {
+      const innerEntries = Object.entries(selVal).filter(([ik, iv]) => !q || ik.toLowerCase().includes(q) || JSON.stringify(iv).toLowerCase().includes(q));
+      right.appendChild(_buildQuirksOrKvPanel(selVal, innerEntries, true));
+    }
+  }
+  container.appendChild(right);
+  return container;
+}
+
+function _buildOcatTablePanel(sec, subKey, arr, q) {
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+
+  // Primitive string arrays (e.g. Misc.BlessOverride)
+  if (arr.length > 0 && typeof arr[0] !== "object") {
+    arr.forEach((val, idx) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:6px;";
+      const inp = document.createElement("input");
+      inp.className = "ocat-row-input";
+      inp.value = String(val);
+      inp.onchange = () => {
+        arr[idx] = inp.value;
+        setOcatDirty(true);
+      };
+      const rm = document.createElement("button");
+      rm.className = "btn btn-sm btn-secondary";
+      rm.textContent = "✕";
+      rm.onclick = () => {
+        arr.splice(idx, 1);
+        setOcatDirty(true);
+        renderOcatEditor();
+      };
+      row.append(inp, rm);
+      wrap.appendChild(row);
+    });
+    const addB = document.createElement("button");
+    addB.className = "btn btn-sm btn-secondary";
+    addB.style.alignSelf = "flex-start";
+    addB.textContent = "+ Add Entry";
+    addB.onclick = () => {
+      arr.push("");
+      setOcatDirty(true);
+      renderOcatEditor();
+    };
+    wrap.appendChild(addB);
+    return wrap;
+  }
+
+  const firstObj = arr.find((x) => x && typeof x === "object") || {};
+  const allKeys = Object.keys(firstObj);
+  const priority = ["Enabled", "Path", "BundlePath", "Comment", "ExecutablePath", "PlistPath", "Arguments", "Find", "Replace", "MinKernel", "MaxKernel", "Arch"];
+  const cols = [
+    ...priority.filter((k) => allKeys.includes(k)),
+    ...allKeys.filter((k) => !priority.includes(k)),
+  ].slice(0, 7);
+
+  const auditMap = _ocatAuditMap(sec, subKey);
+
+  if (arr.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted small";
+    empty.style.padding = "12px 0";
+    empty.textContent = `No entries in ${sec} → ${subKey}. Click "+ Add" below or "Scan EFI" in the toolbar.`;
+    wrap.appendChild(empty);
+  } else {
+    const tableWrap = document.createElement("div");
+    tableWrap.className = "table-wrap";
+    const table = document.createElement("table");
+    table.className = "data-table ocat-dense-table";
+    const thead = document.createElement("thead");
+    thead.innerHTML = `<tr><th style="width:44px;">#</th>${cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr>`;
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    arr.forEach((row, idx) => {
+      if (q && !JSON.stringify(row).toLowerCase().includes(q)) return;
+      const tr = document.createElement("tr");
+      if (idx === ocatSelectedRow) tr.className = "ocat-row-selected";
+      tr.onclick = () => {
+        ocatSelectedRow = idx;
+        tbody.querySelectorAll("tr").forEach((r) => r.classList.remove("ocat-row-selected"));
+        tr.classList.add("ocat-row-selected");
+      };
+
+      const dotHtml = auditMap != null
+        ? `<span class="ocat-dot ${auditMap[idx] ? "ok" : "miss"}" title="${auditMap[idx] ? "File exists on disk" : "File MISSING in EFI/OC"}"></span>`
+        : "";
+      tr.innerHTML = `<td style="white-space:nowrap;">${dotHtml}${idx + 1}</td>`;
+
+      for (const col of cols) {
+        const td = document.createElement("td");
+        const val = row[col];
+        if (typeof val === "boolean") {
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = val;
+          cb.onchange = () => {
+            row[col] = cb.checked;
+            setOcatDirty(true);
+          };
+          td.appendChild(cb);
+        } else if (val && typeof val === "object" && "__plist_data__" in val) {
+          const inp = document.createElement("input");
+          inp.className = "ocat-row-input";
+          inp.value = val.__plist_data__ || "";
+          inp.placeholder = "HEX";
+          inp.onchange = () => {
+            row[col] = { __plist_data__: inp.value.replace(/[^0-9a-fA-F]/g, "").toUpperCase() };
+            setOcatDirty(true);
+          };
+          td.appendChild(inp);
+        } else if (typeof val === "number") {
+          const inp = document.createElement("input");
+          inp.type = "number";
+          inp.className = "ocat-row-input";
+          inp.value = val;
+          inp.onchange = () => {
+            row[col] = Number(inp.value) || 0;
+            setOcatDirty(true);
+          };
+          td.appendChild(inp);
+        } else {
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.className = "ocat-row-input";
+          inp.value = val == null ? "" : String(val);
+          inp.onchange = () => {
+            row[col] = inp.value;
+            setOcatDirty(true);
+          };
+          td.appendChild(inp);
+        }
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    tableWrap.appendChild(table);
+    wrap.appendChild(tableWrap);
+  }
+
+  // Authentic OCAT Bottom Action Bar (+ / - / ↑ / ↓)
+  const footer = document.createElement("div");
+  footer.className = "ocat-table-footer";
+  const btns = document.createElement("div");
+  btns.className = "ocat-footer-btns";
+
+  const addBtn = document.createElement("button");
+  addBtn.className = "btn btn-sm btn-secondary";
+  addBtn.textContent = "+ Add";
+  addBtn.onclick = () => {
+    if (arr.length > 0 && typeof arr[0] === "object") {
+      const tmpl = JSON.parse(JSON.stringify(arr[0]));
+      for (const k of Object.keys(tmpl)) {
+        if (typeof tmpl[k] === "boolean") tmpl[k] = k === "Enabled";
+        else if (typeof tmpl[k] === "number") tmpl[k] = 0;
+        else if (tmpl[k] && typeof tmpl[k] === "object" && "__plist_data__" in tmpl[k]) tmpl[k] = { __plist_data__: "" };
+        else if (typeof tmpl[k] === "string") tmpl[k] = "";
+      }
+      arr.push(tmpl);
+    } else {
+      arr.push({ Comment: "", Enabled: true, Path: "" });
+    }
+    ocatSelectedRow = arr.length - 1;
+    setOcatDirty(true);
+    renderOcatEditor();
+  };
+
+  const rmBtn = document.createElement("button");
+  rmBtn.className = "btn btn-sm btn-secondary";
+  rmBtn.textContent = "− Remove";
+  rmBtn.onclick = () => {
+    const idx = ocatSelectedRow >= 0 && ocatSelectedRow < arr.length ? ocatSelectedRow : arr.length - 1;
+    if (idx < 0) return;
+    arr.splice(idx, 1);
+    ocatSelectedRow = Math.min(idx, arr.length - 1);
+    setOcatDirty(true);
+    renderOcatEditor();
+  };
+
+  const upBtn = document.createElement("button");
+  upBtn.className = "btn btn-sm btn-secondary";
+  upBtn.textContent = "↑ Move Up";
+  upBtn.onclick = () => {
+    if (ocatSelectedRow <= 0 || ocatSelectedRow >= arr.length) return;
+    [arr[ocatSelectedRow - 1], arr[ocatSelectedRow]] = [arr[ocatSelectedRow], arr[ocatSelectedRow - 1]];
+    ocatSelectedRow--;
+    setOcatDirty(true);
+    renderOcatEditor();
+  };
+
+  const dnBtn = document.createElement("button");
+  dnBtn.className = "btn btn-sm btn-secondary";
+  dnBtn.textContent = "↓ Move Down";
+  dnBtn.onclick = () => {
+    if (ocatSelectedRow < 0 || ocatSelectedRow >= arr.length - 1) return;
+    [arr[ocatSelectedRow + 1], arr[ocatSelectedRow]] = [arr[ocatSelectedRow], arr[ocatSelectedRow + 1]];
+    ocatSelectedRow++;
+    setOcatDirty(true);
+    renderOcatEditor();
+  };
+
+  btns.append(addBtn, rmBtn, upBtn, dnBtn);
+  const hint = document.createElement("span");
+  hint.className = "muted small";
+  hint.textContent = "Click any row to select, then move or remove.";
+  footer.append(btns, hint);
+  wrap.appendChild(footer);
+  return wrap;
+}
+
+function renderOcatAudit() {
+  const el = document.getElementById("ocat-audit-body");
+  if (!el || !ocatState || !ocatState.audit) return;
+  const aud = ocatState.audit;
+  if (!aud.has_oc_dir) {
+    el.innerHTML = `<p class="muted">EFI/OC folder not found next to this config.plist.</p>`;
+    return;
+  }
+  const buckets = [
+    { label: "ACPI (.aml)", data: aud.acpi },
+    { label: "Kexts (.kext)", data: aud.kexts },
+    { label: "Drivers (.efi)", data: aud.drivers },
+    { label: "Tools (.efi)", data: aud.tools },
+  ];
+  el.innerHTML = buckets.map((b) => {
+    const d = b.data || { total: 0, missing: 0, untracked: [], items: [] };
+    const rows = (d.items || []).map((it) => `
+      <div style="font-size:12px;margin:3px 0;font-family:monospace;">
+        <span class="ocat-dot ${it.exists ? "ok" : "miss"}"></span>
+        ${escapeHtml(it.path)} ${it.enabled ? "" : '<span class="muted">(off)</span>'}
+      </div>`).join("");
+    const untr = (d.untracked || []).length
+      ? `<div class="muted small" style="margin-top:6px;">Untracked on disk: <code>${d.untracked.map(escapeHtml).join(", ")}</code></div>`
+      : "";
+    return `<div class="ocat-preset-card"><div class="card-toolbar"><h4>${b.label}</h4><span class="badge ${d.missing ? "badge-danger" : "badge-ok"}">${d.total} total / ${d.missing} missing</span></div>${rows || '<div class="muted small">Empty</div>'}${untr}</div>`;
+  }).join("");
+}
+
+function renderOcatPresets() {
+  const grid = document.getElementById("ocat-presets-grid");
+  if (!grid || !ocatState || !ocatState.presets) return;
+  grid.innerHTML = ocatState.presets.map((p) => `
+    <div class="ocat-preset-card">
+      <h4>${escapeHtml(p.label)}</h4>
+      <p class="muted small" style="margin:0;">${escapeHtml(p.description)}</p>
+      <div><button class="btn btn-sm btn-primary" data-ocat-preset="${escapeHtml(p.id)}">Apply Preset</button></div>
+    </div>
+  `).join("");
+  grid.querySelectorAll("[data-ocat-preset]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/ocat/preset", "POST", { preset_id: btn.dataset.ocatPreset });
+        ocatState.config = res.data.config;
+        setOcatDirty(true);
+        renderOcatEditor();
+        showToast(`Applied ${res.data.label} (${res.data.changes.length} quirk changes). Click Save!`);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+  });
+}
+
+// Ribbon Mode Switching
+document.querySelectorAll(".ocat-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchOcatView(btn.dataset.ocatView));
+});
+document.getElementById("btn-ocat-validate-pill").addEventListener("click", () => switchOcatView("validate"));
+document.getElementById("btn-ocat-back-editor").addEventListener("click", () => switchOcatView("editor"));
+
+// Left Vertical 8-Section Rail
+document.querySelectorAll("#ocat-section-pills .ocat-rail-item").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#ocat-section-pills .ocat-rail-item").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    ocatSection = btn.dataset.sec;
+    ocatSubTab = "";
+    ocatSelectedRow = -1;
+    ocatSelectedMaster = "";
+    renderOcatEditor();
+  });
+});
+
+document.getElementById("input-ocat-search").addEventListener("input", () => renderOcatEditor());
+
+// OCAT Ribbon Actions
+document.getElementById("btn-ocat-load-results").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/ocat/load", "POST", {});
+    ocatState = res.data;
+    setOcatDirty(false);
+    renderOcatAll();
+    showToast(`Loaded ${ocatState.config_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-ocat-browse").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/browse", "POST", {
+      mode: "file",
+      title: "Select OpenCore config.plist",
+      filetypes: [["Plist files", "*.plist"], ["All files", "*.*"]],
+    });
+    if (res.path) {
+      document.getElementById("input-ocat-path").value = res.path;
+      const loaded = await api("/api/ocat/load", "POST", { path: res.path });
+      ocatState = loaded.data;
+      setOcatDirty(false);
+      renderOcatAll();
+      showToast(`Loaded ${res.path}`);
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-ocat-load-path").addEventListener("click", async () => {
+  try {
+    const p = document.getElementById("input-ocat-path").value.trim();
+    const res = await api("/api/ocat/load", "POST", { path: p });
+    ocatState = res.data;
+    setOcatDirty(false);
+    renderOcatAll();
+    showToast(`Loaded ${ocatState.config_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-ocat-save").addEventListener("click", async () => {
+  try {
+    if (!ocatState || !ocatState.loaded) throw new Error("Load a config.plist first.");
+    const res = await api("/api/ocat/save", "POST", { config: ocatState.config, create_backup: true });
+    ocatState.validation = res.data.validation;
+    ocatState.audit = res.data.audit;
+    setOcatDirty(false);
+    renderOcatAll();
+    const ok = res.data.validation?.ok;
+    showToast(ok ? "Saved config.plist (auto-backup created) — ocvalidate PASS!" : `Saved with ${res.data.validation?.issue_count} ocvalidate issue(s).`, !ok);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function runOcatValidate() {
+  try {
+    const res = await api("/api/ocat/validate", "POST", {});
+    if (ocatState) ocatState.validation = res.data;
+    renderOcatAll();
+    showToast(res.data.ok ? "ocvalidate: No issues found!" : `ocvalidate found ${res.data.issue_count} issue(s).`, !res.data.ok);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+document.getElementById("btn-ocat-revalidate").addEventListener("click", runOcatValidate);
+
+document.getElementById("btn-ocat-migrate").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/ocat/migrate", "POST", { remove_obsolete: true });
+    ocatState.config = res.data.config;
+    setOcatDirty(true);
+    renderOcatEditor();
+    showToast(`Schema synced to OpenCore ${res.data.opencore_version}: +${res.data.added_count} added, -${res.data.removed_count} removed. Click Save!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function runOcatSyncDisk(prune) {
+  try {
+    const res = await api("/api/ocat/sync-disk", "POST", { remove_missing: prune });
+    ocatState.config = res.data.config;
+    ocatState.audit = res.data.audit;
+    setOcatDirty(true);
+    renderOcatAll();
+    showToast(`Scan EFI done: +${res.data.added.length} added, ${res.data.removed.length} pruned. Click Save!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+document.getElementById("btn-ocat-sync-disk").addEventListener("click", () => runOcatSyncDisk(false));
+document.getElementById("btn-ocat-audit-sync").addEventListener("click", () => runOcatSyncDisk(false));
+document.getElementById("btn-ocat-audit-prune").addEventListener("click", () => runOcatSyncDisk(true));
+
+// Updater
+document.getElementById("btn-ocat-check-updates").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/ocat/updates");
+    const d = res.data;
+    document.getElementById("ocat-updates-summary").textContent =
+      `Cached OpenCore ${d.cached_oc_version} — ${d.pending_oc_count} OpenCore file update(s), ${d.pending_kext_count} Kext update(s) available.`;
+    document.getElementById("ocat-oc-updates-tbody").innerHTML = (d.opencore_updates || []).map((u) => `
+      <tr><td><code>${escapeHtml(u.file)}</code></td><td><span class="badge ${u.status === "up-to-date" ? "badge-ok" : "badge-warn"}">${u.status}</span></td></tr>
+    `).join("") || `<tr><td colspan="2" class="muted center">No OpenCore files found in EFI.</td></tr>`;
+    document.getElementById("ocat-kext-updates-tbody").innerHTML = (d.kext_updates || []).map((k) => `
+      <tr><td><code>${escapeHtml(k.kext)}</code></td><td>${escapeHtml(k.installed_version)} → ${escapeHtml(k.cached_version)}</td><td><span class="badge ${k.status === "up-to-date" ? "badge-ok" : k.status === "update-available" ? "badge-warn" : "badge-info"}">${k.status}</span></td></tr>
+    `).join("") || `<tr><td colspan="3" class="muted center">No kexts found.</td></tr>`;
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-ocat-run-upgrade").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/ocat/upgrade-efi", "POST", { upgrade_oc: true, upgrade_kexts: true, migrate_schema: true });
+    await loadOcatState();
+    document.getElementById("btn-ocat-check-updates").click();
+    showToast(`Upgraded ${res.data.upgraded_files.length} file(s)! Backup saved at ${res.data.backup_dir}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// Diff Viewer
+async function runOcatDiff(otherPath) {
+  try {
+    const res = await api("/api/ocat/diff", "POST", { other_path: otherPath || "" });
+    const d = res.data;
+    document.getElementById("ocat-diff-summary").textContent =
+      `Comparing against ${d.other_path} (+${d.added_lines} / -${d.removed_lines} lines)`;
+    document.getElementById("ocat-diff-output").textContent = d.diff || "(No differences — configs are identical)";
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+document.getElementById("btn-ocat-diff-sample").addEventListener("click", () => runOcatDiff(""));
+document.getElementById("btn-ocat-diff-browse").addEventListener("click", async () => {
+  const res = await api("/api/browse", "POST", {
+    mode: "file",
+    title: "Select config.plist to compare against",
+    filetypes: [["Plist files", "*.plist"], ["All files", "*.*"]],
+  });
+  if (res.path) runOcatDiff(res.path);
+});
+
+// ESP Mounter, Backup & Deploy
+async function refreshOcatEsp() {
+  try {
+    const res = await api("/api/ocat/esp");
+    const list = res.data || [];
+    const tbody = document.getElementById("ocat-esp-tbody");
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted center">No GPT EFI System Partitions detected.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = list.map((p) => `
+      <tr>
+        <td>Disk ${escapeHtml(String(p.disk_number))} (${escapeHtml(p.disk_name)})</td>
+        <td>Partition ${escapeHtml(String(p.partition_number))}</td>
+        <td>${p.size_mb} MB</td>
+        <td><code>${p.mounted ? escapeHtml(p.mount_point) : "Not mounted"}</code></td>
+        <td>${p.has_opencore ? '<span class="badge badge-ok">OpenCore Found</span>' : '<span class="muted">—</span>'}</td>
+        <td>
+          ${p.mounted
+            ? `<button class="btn btn-sm btn-secondary" data-esp-use="${escapeHtml(p.mount_point)}">Use as Deploy Target</button>`
+            : `<button class="btn btn-sm btn-primary" data-esp-mount-d="${p.disk_number}" data-esp-mount-p="${p.partition_number}">Mount S:\\</button>`}
+        </td>
+      </tr>
+    `).join("");
+    tbody.querySelectorAll("[data-esp-use]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("input-ocat-deploy-dst").value = btn.dataset.espUse;
+        showToast(`Deploy target set to ${btn.dataset.espUse}`);
+      });
+    });
+    tbody.querySelectorAll("[data-esp-mount-d]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          const r = await api("/api/ocat/esp/mount", "POST", {
+            disk_number: Number(btn.dataset.espMountD),
+            partition_number: Number(btn.dataset.espMountP),
+            drive_letter: "S",
+          });
+          showToast(`Mounted ESP at ${r.data.mount_point}`);
+          refreshOcatEsp();
+        } catch (e) {
+          showToast(e.message, true);
+        }
+      });
+    });
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+document.getElementById("btn-ocat-esp-refresh").addEventListener("click", refreshOcatEsp);
+document.getElementById("btn-ocat-backup-efi").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/ocat/esp/backup", "POST", { tag: "manual" });
+    showToast(`EFI backed up to ${res.backup_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+document.getElementById("btn-ocat-deploy-src-browse").addEventListener("click", async () => {
+  const res = await api("/api/browse", "POST", { mode: "folder", title: "Select Source EFI Folder" });
+  if (res.path) document.getElementById("input-ocat-deploy-src").value = res.path;
+});
+document.getElementById("btn-ocat-deploy-dst-browse").addEventListener("click", async () => {
+  const res = await api("/api/browse", "POST", { mode: "folder", title: "Select Target Drive or Folder" });
+  if (res.path) document.getElementById("input-ocat-deploy-dst").value = res.path;
+});
+document.getElementById("btn-ocat-deploy-run").addEventListener("click", async () => {
+  try {
+    const src = document.getElementById("input-ocat-deploy-src").value.trim();
+    const dst = document.getElementById("input-ocat-deploy-dst").value.trim();
+    if (!dst) throw new Error("Select a target drive or folder first.");
+    const res = await api("/api/ocat/esp/deploy", "POST", { source_efi_dir: src || undefined, target_path: dst });
+    showToast(`Deployed EFI -> ${res.data.deployed_to}` + (res.data.backup_path ? ` (old EFI backed up)` : ""));
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// =========================================================================
+// macOS Recovery Downloader & USB Bootloader Installer
+// =========================================================================
+
+let macrecState = null;
+let macrecPollTimer = null;
+
+async function loadMacRecoveryState() {
+  try {
+    const res = await api("/api/macrecovery/state");
+    macrecState = res.data;
+    renderMacRecovery();
+    if (macrecState.status?.running && !macrecPollTimer) {
+      macrecPollTimer = setInterval(loadMacRecoveryState, 1000);
+    } else if (!macrecState.status?.running && macrecPollTimer) {
+      clearInterval(macrecPollTimer);
+      macrecPollTimer = null;
+    }
+  } catch (e) {
+    console.warn("macrecovery state load skipped:", e.message);
+  }
+}
+
+function renderMacRecovery() {
+  if (!macrecState) return;
+  const sel = document.getElementById("select-macrec-version");
+  if (sel && sel.options.length === 0 && macrecState.catalog) {
+    sel.innerHTML = macrecState.catalog
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} (${escapeHtml(c.board_id)}) — ${escapeHtml(c.notes)}</option>`)
+      .join("");
+  }
+
+  const st = macrecState.status || {};
+  document.getElementById("macrec-stage-text").textContent = st.stage || "Idle";
+  document.getElementById("macrec-pct-text").textContent = `${st.percent || 0}%`;
+  document.getElementById("macrec-progress-fill").style.width = `${Math.min(100, st.percent || 0)}%`;
+
+  const speedEl = document.getElementById("macrec-speed-text");
+  if (st.running && st.total_bytes > 0) {
+    const dlMb = (st.downloaded_bytes / (1024 * 1024)).toFixed(1);
+    const totMb = (st.total_bytes / (1024 * 1024)).toFixed(1);
+    speedEl.textContent = `${st.current_file}: ${dlMb} MB / ${totMb} MB (${st.speed_mbps || 0} MB/s)`;
+  } else {
+    speedEl.textContent = st.last_completed ? `Saved to: ${st.last_completed}` : "";
+  }
+
+  const errBox = document.getElementById("macrec-error-box");
+  if (st.error) {
+    errBox.textContent = st.error;
+    errBox.classList.remove("hidden");
+  } else {
+    errBox.classList.add("hidden");
+  }
+
+  document.getElementById("btn-macrec-download").disabled = !!st.running;
+  document.getElementById("btn-macrec-cancel").classList.toggle("hidden", !st.running);
+
+  // Downloaded table + installer dropdown
+  const dls = macrecState.downloaded || [];
+  const tbody = document.getElementById("macrec-downloaded-tbody");
+  const instSel = document.getElementById("select-macrec-install-id");
+  const prevChoice = instSel.value;
+
+  if (!dls.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted center">Belum ada image macOS Recovery yang di-download.</td></tr>`;
+    instSel.innerHTML = `<option value="">(Download macOS Recovery dulu di Langkah 1)</option>`;
+  } else {
+    tbody.innerHTML = dls.map((d) => `
+      <tr>
+        <td><strong>${escapeHtml(d.name)}</strong></td>
+        <td><code>${escapeHtml(d.dmg_file)}</code></td>
+        <td>${d.size_mb} MB</td>
+        <td>${d.complete ? '<span class="badge badge-ok">Ready</span>' : '<span class="badge badge-warn">Incomplete</span>'}</td>
+        <td><button class="btn btn-sm btn-secondary" data-use-rec="${escapeHtml(d.id)}">Use for USB</button></td>
+      </tr>
+    `).join("");
+    tbody.querySelectorAll("[data-use-rec]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        instSel.value = btn.dataset.useRec;
+        showToast(`Selected ${btn.dataset.useRec} for USB installation.`);
+      });
+    });
+    instSel.innerHTML = dls.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.name)} (${d.size_mb} MB)</option>`).join("");
+    if (prevChoice && dls.some((d) => d.id === prevChoice)) instSel.value = prevChoice;
+  }
+}
+
+async function refreshMacRecUsb() {
+  try {
+    const res = await api("/api/macrecovery/usb");
+    const drives = res.data || [];
+    const tbody = document.getElementById("macrec-usb-tbody");
+    if (!drives.length) {
+      tbody.innerHTML = `<tr><td colspan="6" class="muted center">Tidak ada USB flashdisk terdeteksi. Colokkan USB lalu klik Rescan USB, atau Browse folder target secara manual.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = drives.map((d) => `
+      <tr>
+        <td><strong><code>${escapeHtml(d.mount_point)}</code></strong></td>
+        <td>${escapeHtml(d.label)} <span class="muted small">(${escapeHtml(d.disk_name)})</span></td>
+        <td><code>${escapeHtml(d.file_system)}</code></td>
+        <td>${d.free_gb} / ${d.size_gb} GB</td>
+        <td>${d.uefi_ready ? '<span class="badge badge-ok">FAT32 Ready</span>' : '<span class="badge badge-warn">Format ke FAT32 untuk UEFI!</span>'}</td>
+        <td><button class="btn btn-sm btn-primary" data-pick-usb="${escapeHtml(d.mount_point)}">Pilih USB Ini</button></td>
+      </tr>
+    `).join("");
+    tbody.querySelectorAll("[data-pick-usb]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.getElementById("input-macrec-target").value = btn.dataset.pickUsb;
+        showToast(`USB target set to ${btn.dataset.pickUsb}`);
+      });
+    });
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-macrec-download").addEventListener("click", async () => {
+  try {
+    const id = document.getElementById("select-macrec-version").value;
+    if (!id) return;
+    await api("/api/macrecovery/download", "POST", { macos_id: id });
+    showToast(`Started downloading ${id} from osrecovery.apple.com...`);
+    loadMacRecoveryState();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-macrec-cancel").addEventListener("click", async () => {
+  try {
+    await api("/api/macrecovery/cancel", "POST", {});
+    showToast("Download cancelled.");
+    loadMacRecoveryState();
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-macrec-open-dir").addEventListener("click", async () => {
+  if (macrecState?.recovery_root) {
+    await api("/api/open-folder", "POST", { path: macrecState.recovery_root });
+  }
+});
+document.getElementById("btn-macrec-refresh-usb").addEventListener("click", refreshMacRecUsb);
+document.getElementById("btn-macrec-usb-rescan").addEventListener("click", refreshMacRecUsb);
+
+document.getElementById("btn-macrec-target-browse").addEventListener("click", async () => {
+  const r = await api("/api/browse", "POST", { mode: "folder", title: "Select Target USB Drive or Folder" });
+  if (r.path) document.getElementById("input-macrec-target").value = r.path;
+});
+document.getElementById("btn-macrec-efi-browse").addEventListener("click", async () => {
+  const r = await api("/api/browse", "POST", { mode: "folder", title: "Select OpenCore EFI Folder" });
+  if (r.path) document.getElementById("input-macrec-efi").value = r.path;
+});
+
+document.getElementById("btn-macrec-install-usb").addEventListener("click", async () => {
+  try {
+    const target_root = document.getElementById("input-macrec-target").value.trim();
+    if (!target_root) throw new Error("Pilih USB drive atau folder target terlebih dahulu.");
+    const efi_dir = document.getElementById("input-macrec-efi").value.trim();
+    const recovery_id = document.getElementById("select-macrec-install-id").value;
+    const include_efi = document.getElementById("chk-macrec-include-efi").checked;
+    const include_recovery = document.getElementById("chk-macrec-include-rec").checked;
+
+    const btn = document.getElementById("btn-macrec-install-usb");
+    btn.disabled = true;
+    btn.textContent = "Installing to USB...";
+    try {
+      const res = await api("/api/macrecovery/install-usb", "POST", {
+        target_root,
+        efi_dir: efi_dir || undefined,
+        recovery_id: recovery_id || undefined,
+        include_efi,
+        include_recovery,
+      });
+      const d = res.data;
+      const box = document.getElementById("macrec-install-result");
+      box.innerHTML = `<strong>USB Bootloader siap boot!</strong> Target: <code>${escapeHtml(d.target_root)}</code><br/>` +
+        d.copied.map((c) => `✓ ${escapeHtml(c)}`).join("<br/>") +
+        (d.backup_path ? `<br/>Backup EFI lama: <code>${escapeHtml(d.backup_path)}</code>` : "");
+      box.classList.remove("hidden");
+      showToast("Berhasil install OpenCore EFI + macOS Recovery ke USB!");
+      refreshMacRecUsb();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Install Bootloader + macOS Recovery ke USB";
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// =========================================================================
+// Fn Brightness Keys Manual SSDT Studio
+// =========================================================================
+
+function _syncBrightnessModeVisibility() {
+  const mode = document.getElementById("select-bkey-mode")?.value || "ec_qxx";
+  document.getElementById("bkey-ec-inputs")?.classList.toggle("hidden", mode !== "ec_qxx");
+  document.getElementById("bkey-ps2-inputs")?.classList.toggle("hidden", mode !== "ps2_map");
+  document.getElementById("grp-bkey-notify")?.classList.toggle("hidden", mode === "ps2_map");
+  document.getElementById("grp-bkey-adb")?.classList.toggle("hidden", mode !== "ps2_map");
+}
+
+function renderBrightnessKeys() {
+  const bk = appState?.brightness_keys;
+  if (!bk) return;
+  const cfg = bk.config || {};
+  const scan = bk.scan || {};
+
+  const chk = document.getElementById("chk-bkey-enabled");
+  if (chk) chk.checked = !!cfg.enabled;
+
+  const badge = document.getElementById("badge-bkey-dsdt-status");
+  if (badge) {
+    const cands = scan.candidates || [];
+    badge.textContent = scan.dsdt_loaded
+      ? `DSDT OK: ${cands.length} kandidat, ${(scan.all_ec_qxx || []).length} _Qxx`
+      : "DSDT: Not loaded";
+    badge.className = scan.dsdt_loaded ? "badge badge-ok" : "badge badge-info";
+  }
+
+  document.getElementById("select-bkey-mode").value = cfg.mode || "ec_qxx";
+  document.getElementById("select-bkey-darwin").value = cfg.darwin_check || "osi";
+  document.getElementById("select-bkey-notify").value = cfg.notify_scheme || "0405_0406";
+  document.getElementById("select-bkey-adb").value = cfg.adb_scheme || "6b_71";
+  document.getElementById("input-bkey-ec").value = cfg.ec_path || "";
+  document.getElementById("input-bkey-ps2k").value = cfg.ps2k_path || "";
+  document.getElementById("input-bkey-igpu").value = cfg.igpu_path || "";
+  document.getElementById("input-bkey-down-m").value = cfg.down_method || "_Q11";
+  document.getElementById("input-bkey-up-m").value = cfg.up_method || "_Q12";
+  document.getElementById("input-bkey-down-sc").value = cfg.down_scancode || "e04c";
+  document.getElementById("input-bkey-up-sc").value = cfg.up_scancode || "e054";
+  _syncBrightnessModeVisibility();
+
+  const tbody = document.getElementById("bkey-candidates-tbody");
+  const cands = scan.candidates || [];
+  if (!cands.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted center">${
+      scan.dsdt_loaded ? "Tidak ditemukan kandidat 0x86/0x87 langsung di DSDT — gunakan ACPIDebug Tracer." : "Load DSDT / Report.json di Tab 1 atau klik Scan DSDT di atas."
+    }</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = cands.map((c) => `
+    <tr>
+      <td><code>${escapeHtml(c.method)}</code></td>
+      <td><code>${escapeHtml(c.parent_path)}</code></td>
+      <td><span class="badge ${c.direction === "down" ? "badge-warn" : c.direction === "up" ? "badge-ok" : "badge-info"}">${escapeHtml(c.direction)}</span></td>
+      <td>${escapeHtml(c.reason)}</td>
+      <td style="white-space:nowrap;">
+        ${c.method === "BRT6"
+          ? `<button class="btn btn-sm btn-primary" data-bkey-brt6="${escapeHtml(c.parent_path)}">Pakai BRT6</button>`
+          : `<button class="btn btn-sm btn-secondary" data-bkey-down="${escapeHtml(c.method)}" data-bkey-ec="${escapeHtml(c.parent_path)}">Set Down</button>
+             <button class="btn btn-sm btn-secondary" data-bkey-up="${escapeHtml(c.method)}" data-bkey-ec="${escapeHtml(c.parent_path)}">Set Up</button>`}
+      </td>
+    </tr>
+  `).join("");
+
+  tbody.querySelectorAll("[data-bkey-down]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await _saveBrightnessForm({
+        mode: "ec_qxx",
+        down_method: btn.dataset.bkeyDown,
+        ec_path: btn.dataset.bkeyEc,
+      });
+      showToast(`Set Brightness Down = ${btn.dataset.bkeyDown}`);
+    });
+  });
+  tbody.querySelectorAll("[data-bkey-up]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await _saveBrightnessForm({
+        mode: "ec_qxx",
+        up_method: btn.dataset.bkeyUp,
+        ec_path: btn.dataset.bkeyEc,
+      });
+      showToast(`Set Brightness Up = ${btn.dataset.bkeyUp}`);
+    });
+  });
+  tbody.querySelectorAll("[data-bkey-brt6]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await _saveBrightnessForm({
+        mode: "dell_brt6",
+        igpu_path: btn.dataset.bkeyBrt6,
+      });
+      showToast(`Set Dell BRT6 mode @ ${btn.dataset.bkeyBrt6}`);
+    });
+  });
+}
+
+async function _saveBrightnessForm(extraOverrides = {}) {
+  const payload = {
+    enabled: document.getElementById("chk-bkey-enabled").checked,
+    mode: document.getElementById("select-bkey-mode").value,
+    darwin_check: document.getElementById("select-bkey-darwin").value,
+    notify_scheme: document.getElementById("select-bkey-notify").value,
+    adb_scheme: document.getElementById("select-bkey-adb").value,
+    ec_path: document.getElementById("input-bkey-ec").value.trim(),
+    ps2k_path: document.getElementById("input-bkey-ps2k").value.trim(),
+    igpu_path: document.getElementById("input-bkey-igpu").value.trim(),
+    down_method: document.getElementById("input-bkey-down-m").value.trim(),
+    up_method: document.getElementById("input-bkey-up-m").value.trim(),
+    down_scancode: document.getElementById("input-bkey-down-sc").value.trim(),
+    up_scancode: document.getElementById("input-bkey-up-sc").value.trim(),
+    ...extraOverrides,
+  };
+  const res = await api("/api/brightness/config", "POST", payload);
+  if (appState) appState.brightness_keys = res.data;
+  renderBrightnessKeys();
+}
+
+[
+  "chk-bkey-enabled", "select-bkey-mode", "select-bkey-darwin",
+  "select-bkey-notify", "select-bkey-adb", "input-bkey-ec",
+  "input-bkey-ps2k", "input-bkey-igpu", "input-bkey-down-m",
+  "input-bkey-up-m", "input-bkey-down-sc", "input-bkey-up-sc",
+].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener("change", () => _saveBrightnessForm());
+});
+
+document.getElementById("btn-bkey-scan-dsdt").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/brightness/scan-dsdt", "POST", {});
+    if (appState) appState.brightness_keys = res.data;
+    renderBrightnessKeys();
+    showToast(`DSDT Scan selesai (${(res.data.scan?.candidates || []).length} kandidat ditemukan).`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function runLiveKeyCapture(targetSide) {
+  const box = document.getElementById("bkey-capture-result");
+  box.className = "alert alert-info";
+  box.classList.remove("hidden");
+  box.textContent = `Tekan tombol Brightness ${targetSide === "down" ? "− (Down)" : "+ (Up)"} di keyboard Anda sekarang (menunggu 8 detik)...`;
+
+  // Also attach brief browser keydown fallback listener
+  let browserFallback = null;
+  const onBrowserKey = (ev) => {
+    if (!["Shift", "Control", "Alt", "Meta"].includes(ev.key)) {
+      browserFallback = { key: ev.key, code: ev.code, keyCode: ev.keyCode };
+    }
+  };
+  window.addEventListener("keydown", onBrowserKey, { once: true });
+
+  try {
+    const res = await api("/api/brightness/capture-key", "POST", { timeout_sec: 8 });
+    const d = res.data;
+    if (d.path_detected === "ps2_scancode" && d.ps2_scancode) {
+      box.className = "alert alert-success";
+      box.innerHTML = `<strong>${escapeHtml(d.message)}</strong>`;
+      await _saveBrightnessForm({
+        mode: "ps2_map",
+        [targetSide === "down" ? "down_scancode" : "up_scancode"]: d.ps2_scancode,
+      });
+    } else if (d.path_detected === "acpi_ec") {
+      box.className = "alert alert-success";
+      box.innerHTML = `<strong>${escapeHtml(d.message)}</strong>`;
+      await _saveBrightnessForm({ mode: "ec_qxx" });
+    } else if (browserFallback) {
+      box.className = "alert alert-info";
+      box.textContent = `Browser key terdeteksi: ${browserFallback.code} (${browserFallback.key}, keyCode=${browserFallback.keyCode}).`;
+    } else {
+      box.className = "alert alert-danger";
+      box.textContent = d.message || "Tidak ada tombol terdeteksi.";
+    }
+  } catch (e) {
+    box.className = "alert alert-danger";
+    box.textContent = e.message;
+  } finally {
+    window.removeEventListener("keydown", onBrowserKey);
+  }
+}
+
+document.getElementById("btn-bkey-cap-down").addEventListener("click", () => runLiveKeyCapture("down"));
+document.getElementById("btn-bkey-cap-up").addEventListener("click", () => runLiveKeyCapture("up"));
+
+document.getElementById("btn-bkey-preview").addEventListener("click", async () => {
+  try {
+    await _saveBrightnessForm();
+    const res = await api("/api/brightness/preview");
+    const d = res.data;
+    const card = document.getElementById("bkey-preview-card");
+    document.getElementById("bkey-dsl-code").textContent = d.dsl;
+    const renBox = document.getElementById("bkey-renames-box");
+    renBox.innerHTML = d.renames && d.renames.length
+      ? `<strong>Required OpenCore ACPI → Patch Renames (${d.renames.length}):</strong>` +
+        d.renames.map((r) => `<div class="muted small">• <code>${escapeHtml(r.FindText)}</code> → <code>${escapeHtml(r.ReplaceText)}</code> (<code>${escapeHtml(r.FindHex)}</code> → <code>${escapeHtml(r.ReplaceHex)}</code>, Base: <code>${escapeHtml(r.Base || "Global")}</code>)</div>`).join("")
+      : `<div class="muted small">Mode ini tidak membutuhkan ACPI binary rename (0 patch).</div>`;
+    card.classList.remove("hidden");
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-bkey-close-preview").addEventListener("click", () => {
+  document.getElementById("bkey-preview-card").classList.add("hidden");
+});
+
+document.getElementById("btn-bkey-export").addEventListener("click", async () => {
+  try {
+    await _saveBrightnessForm();
+    const res = await api("/api/brightness/export", "POST", {});
+    showToast(`Exported SSDT-BKEY.aml -> ${res.data.aml_path} (${res.data.renames_count} rename patch)`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-bkey-export-dbg").addEventListener("click", async () => {
+  try {
+    await _saveBrightnessForm();
+    const res = await api("/api/brightness/export-debug", "POST", {});
+    showToast(`Exported ACPIDebug tracer SSDT-EC-DBG.aml (${res.data.methods_count} _Qxx) -> ${res.data.aml_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+// Init
+refreshState();
+loadOcatState();
+loadMacRecoveryState();

@@ -1,0 +1,1064 @@
+"""Comprehensive verification suite for OpCore XHUB Studio."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
+from core import pci_cosmetic
+from core import xhub_engine as xhub
+from core.acpi_merger import merge_dsl_sources, merge_and_compile_ssdts
+from core.dsdt_analyzer import (
+    analyze_dsdt_sources,
+    check_kext_relevance,
+    check_patch_relevance,
+)
+from core.unified_session import UnifiedSession
+from web.server import start_desktop_server
+
+
+SAMPLE_DSDT = r"""
+DefinitionBlock ("", "DSDT", 2, "OEM", "TESTDSDT", 0x00000001)
+{
+    Scope (_SB)
+    {
+        Device (PCI0)
+        {
+            Name (_ADR, Zero)
+            Device (XHC)
+            {
+                Name (_ADR, 0x00140000)
+                Device (RHUB)
+                {
+                    Name (_ADR, Zero)
+                    Device (HS01)
+                    {
+                        Name (_ADR, 0x01)
+                        Method (_UPC, 0, NotSerialized) { Return (Package (0x04) { 0xFF, 0x03, Zero, Zero }) }
+                    }
+                    Device (HS02)
+                    {
+                        Name (_ADR, 0x02)
+                        Method (_UPC, 0, NotSerialized) { Return (Package (0x04) { 0xFF, 0xFF, Zero, Zero }) }
+                    }
+                    Device (SS01)
+                    {
+                        Name (_ADR, 0x11)
+                        Method (_UPC, 0, NotSerialized) { Return (Package (0x04) { 0xFF, 0x03, Zero, Zero }) }
+                    }
+                }
+            }
+            Device (RP01)
+            {
+                Name (_ADR, 0x001C0000)
+                Device (XHC1)
+                {
+                    Name (_ADR, Zero)
+                    Device (RHUB)
+                    {
+                        Name (_ADR, Zero)
+                        Device (HS01)
+                        {
+                            Name (_ADR, 0x01)
+                            Method (_UPC, 0, NotSerialized) { Return (Package (0x04) { 0x00, 0x00, Zero, Zero }) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+
+SAMPLE_SSDT_EC = r"""
+DefinitionBlock ("", "SSDT", 2, "CORP", "SsdtEC", 0x00001000)
+{
+    External (_SB_.PCI0.LPCB, DeviceObj)
+    Method (OSDW, 0, NotSerialized)
+    {
+        Return (_OSI ("Darwin"))
+    }
+    Scope (\_SB.PCI0.LPCB)
+    {
+        Device (EC)
+        {
+            Name (_HID, "ACID0001")
+            Method (_STA, 0, NotSerialized)
+            {
+                If (OSDW ()) { Return (0x0F) } Else { Return (Zero) }
+            }
+        }
+    }
+}
+"""
+
+SAMPLE_SSDT_PLUG = r"""
+DefinitionBlock ("", "SSDT", 2, "CORP", "CpuPlug", 0x00003000)
+{
+    External (_SB_.PR00, ProcessorObj)
+    External (_SB_.PCI0.LPCB, DeviceObj)
+    Method (OSDW, 0, NotSerialized)
+    {
+        Return (_OSI ("Darwin"))
+    }
+    Scope (\_SB.PR00)
+    {
+        Method (_DSM, 4, NotSerialized)
+        {
+            Return (Package (0x02) { "plugin-type", One })
+        }
+    }
+}
+"""
+
+
+class TestUnifiedApp(unittest.TestCase):
+    def test_xhub_core_parsers(self):
+        ctx = ({"SSPA": ["Return (0x10)"], "CALC": ["Return (Add (SSPA (), 0x02))"]}, {"BASE": 5})
+        toks = xhub.tokenize("Add (BASE, CALC ())")
+        self.assertEqual(xhub.eval_tokens(toks, ctx), {23})
+
+        clean_c = xhub.sanitize_comment("Front USB\r\nHub */ test")
+        self.assertNotIn("\n", clean_c)
+        self.assertNotIn("*/", clean_c)
+
+        self.assertEqual(xhub.normalize_path_tokens("\\_SB_.PCI0.XHC_"), ["SB", "PCI0", "XHC"])
+        self.assertEqual(xhub.parse_ioreg_pcidebug("0:20:0"), 0x00140000)
+        self.assertEqual(xhub.parse_pci_path_address("PciRoot(0x0)/Pci(0x14,0x0)"), 0x00140000)
+
+    def test_cross_platform_report_correlation_and_scan(self):
+        fake_report = {
+            "USB Controllers": {
+                "Intel XHCI": {
+                    "Bus Type": "PCI",
+                    "Device ID": "8086-A36D",
+                    "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)",
+                    "ACPI Path": "\\_SB.PCI0.XHC",
+                }
+            }
+        }
+        ctrls = xhub.scan_sources([("DSDT.dsl", SAMPLE_DSDT)], preselect="connectable", hardware_report=fake_report)
+        self.assertEqual(len(ctrls), 2)
+        by_path = {c["path"]: c for c in ctrls}
+        self.assertTrue(by_path["\\_SB_.PCI0.XHC_"]["is_live"])
+        self.assertFalse(by_path["\\_SB_.PCI0.RP01.XHC1"]["is_live"])
+
+        active_only = [c for c in ctrls if c["is_live"]]
+        dsl_text, prepared, errs, _ = xhub.generate_xhub_dsl_text(active_only, darwin="osi")
+        self.assertFalse(errs)
+        self.assertIsNotNone(dsl_text)
+        self.assertIn("Device (\\_SB_.PCI0.XHC_.XHUB)", dsl_text)
+        self.assertIn("Device (HS01)", dsl_text)
+        self.assertIn("Device (SS01)", dsl_text)
+
+    def test_single_file_unified_ssdt_merger(self):
+        ctrls = xhub.scan_sources([("DSDT.dsl", SAMPLE_DSDT)], preselect="connectable")
+        xhub_dsl, _, errs, _ = xhub.generate_xhub_dsl_text([ctrls[0]], darwin="osdw")
+        self.assertFalse(errs)
+
+        merged_dsl, ext_count, deduped, warnings = merge_dsl_sources([
+            ("SSDT-EC.dsl", SAMPLE_SSDT_EC),
+            ("SSDT-PLUG.dsl", SAMPLE_SSDT_PLUG),
+            ("SSDT-XHUB.dsl", xhub_dsl),
+        ])
+
+        # Exactly ONE DefinitionBlock
+        self.assertEqual(merged_dsl.count("DefinitionBlock ("), 1)
+        # OSDW defined in SSDT-EC should be deduplicated (not repeated in SSDT-PLUG)
+        self.assertEqual(merged_dsl.count("Method (OSDW"), 1)
+        self.assertTrue(any("OSDW" in d for d in deduped))
+        # External (OSDW, MethodObj) from XHUB should be omitted because OSDW is defined locally
+        self.assertNotIn("External (OSDW", merged_dsl)
+        # External (_SB_.PCI0.LPCB, DeviceObj) deduplicated to once
+        self.assertEqual(merged_dsl.count("_SB_.PCI0.LPCB"), 1)
+        # All 3 sources present inside the single merged SSDT
+        self.assertIn("Device (EC)", merged_dsl)
+        self.assertIn("plugin-type", merged_dsl)
+        self.assertIn("Device (\\_SB_.PCI0.XHC_.XHUB)", merged_dsl)
+        self.assertGreaterEqual(ext_count, 2)
+
+        # Verify file output + REAL iasl compilation on disk
+        iasl_bin = xhub.find_iasl()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            mres = merge_and_compile_ssdts(
+                sources=[
+                    ("SSDT-EC.dsl", SAMPLE_SSDT_EC),
+                    ("SSDT-PLUG.dsl", SAMPLE_SSDT_PLUG),
+                    ("SSDT-XHUB.dsl", xhub_dsl),
+                ],
+                output_dir=out_dir,
+                iasl_path=iasl_bin,
+                output_name="SSDT-UNIFIED",
+                clean_other_amls=True,
+            )
+            self.assertTrue(mres.success, f"iasl failed: {mres.compiler_output}")
+            self.assertTrue((out_dir / "SSDT-UNIFIED.dsl").is_file())
+            if iasl_bin:
+                self.assertIsNotNone(mres.aml_path)
+                self.assertTrue(mres.aml_path.is_file())
+                # Verify ONLY 1 .aml file exists in output_dir
+                amls = list(out_dir.glob("*.aml"))
+                self.assertEqual([a.name for a in amls], ["SSDT-UNIFIED.aml"])
+            self.assertEqual(len(mres.merged_sources), 3)
+
+    def test_dsdt_auto_detect_desktop_and_laptop(self):
+        # Desktop DSDT (no battery/lid)
+        desktop_res = analyze_dsdt_sources([("DSDT.dsl", SAMPLE_DSDT)], xhub_active=True)
+        self.assertEqual(desktop_res["platform"], "Desktop")
+        self.assertIn("FakeEC", desktop_res["acpi_patches"])
+        self.assertIn("USBX", desktop_res["acpi_patches"])
+        self.assertNotIn("PNLF", desktop_res["acpi_patches"])
+        self.assertNotIn("USB Reset", desktop_res["acpi_patches"])
+        self.assertIn("Lilu", desktop_res["kexts"])
+        self.assertIn("VirtualSMC", desktop_res["kexts"])
+
+        # Laptop DSDT (with battery, AWAC, I2C ELAN, PS2, HDEF, IGPU, _OSI Windows)
+        laptop_dsdt = """
+        DefinitionBlock ("", "DSDT", 2, "OEM", "LAPTOP", 0x01) {
+            Device (EC0) { Name (_HID, EisaId ("PNP0C09")) }
+            Device (BAT0) { Name (_HID, EisaId ("PNP0C0A")) }
+            Device (AWAC) { Name (_HID, "ACPI000E") }
+            Device (GPI0) { Name (_HID, "INT3450") }
+            Device (TPD0) { Name (_HID, "ELAN1200") Name (_CID, "PNP0C50") }
+            Device (PS2K) { Name (_HID, EisaId ("PNP0303")) }
+            Device (IGPU) { Method (_BCL, 0, NotSerialized) { Return (Package(){}) } }
+            Device (HDEF) { Name (_ADR, 0x001F0003) }
+            Method (_INI, 0, NotSerialized) { If (_OSI ("Windows 2020")) {} }
+        }
+        """
+        laptop_res = analyze_dsdt_sources([("DSDT.dsl", laptop_dsdt)], xhub_active=True)
+        self.assertEqual(laptop_res["platform"], "Laptop")
+        for p in ("FakeEC", "RTCAWAC", "PNLF", "BATP", "GPI0", "XOSI"):
+            self.assertIn(p, laptop_res["acpi_patches"])
+        for k in ("Lilu", "VirtualSMC", "SMCBatteryManager", "ECEnabler", "VoodooPS2Controller", "VoodooI2C", "VoodooI2CHID", "AppleALC", "WhateverGreen"):
+            self.assertIn(k, laptop_res["kexts"])
+
+        # AMD Ryzen Mobile Laptop DSDT (GP17/VGA Vega iGPU, AMDI0030 GPIO, HPQ CMOS, PNP0C50)
+        ryzen_dsdt = """
+        DefinitionBlock ("", "DSDT", 2, "HPQOEM", "AMD", 0x01) {
+            Device (EC0) { Name (_HID, EisaId ("PNP0C09")) }
+            Device (BAT0) { Name (_HID, EisaId ("PNP0C0A")) }
+            Device (GPIO) { Name (_HID, "AMDI0030") }
+            Device (I2C0) { Name (_HID, "AMDI0010") }
+            Device (TPD0) { Name (_HID, "ELAN0732") Name (_CID, "PNP0C50") }
+            Device (PS2K) { Name (_HID, EisaId ("PNP0303")) }
+            Device (GP17) { Device (VGA) { Method (_BCL, 0, NotSerialized) { Return (Package(){}) } } }
+            Device (AZAL) { Name (_ADR, 0x00000006) }
+            Device (HPQ0) { Name (_HID, "HPQ6001") }
+            Device (XHC0) { Name (_ADR, 0x00000003) }
+            Method (_INI, 0, NotSerialized) { If (_OSI ("Windows 2015")) {} }
+        }
+        """
+        ryzen_res = analyze_dsdt_sources([("DSDT.dsl", ryzen_dsdt)], xhub_active=True)
+        self.assertEqual(ryzen_res["platform"], "Laptop")
+        for p in ("FakeEC", "USBX", "PNLF", "BATP", "GPI0", "XOSI", "CMOS"):
+            self.assertIn(p, ryzen_res["acpi_patches"])
+        for k in ("Lilu", "VirtualSMC", "NootedRed", "SMCRadeonSensors", "AppleMCEReporterDisabler", "ForgedInvariant", "HibernationFixup", "RTCMemoryFixup", "VoodooI2C", "VoodooI2CHID", "AppleALC"):
+            self.assertIn(k, ryzen_res["kexts"])
+        self.assertNotIn("WhateverGreen", ryzen_res["kexts"])
+
+        # RehabMan patterns: Dell OEM + _PRW 0x6D instant-wake + Dual-GPU _OFF + non-zero Mutex
+        dell_dsdt = """
+        DefinitionBlock ("", "DSDT", 2, "DELL", "XPS", 0x01) {
+            Mutex (MTX0, 0x01)
+            Device (EC0) {
+                Name (_HID, EisaId ("PNP0C09"))
+                OperationRegion (ERAM, EmbeddedControl, Zero, 0xFF)
+                Field (ERAM, ByteAcc, Lock, Preserve) { B1DC, 16 }
+            }
+            Device (BAT0) { Name (_HID, EisaId ("PNP0C0A")) }
+            Device (IGPU) { Method (_BCL, 0, NotSerialized) { Return (Package(){}) } }
+            Device (PEGP) { Method (_OFF, 0, NotSerialized) {} }
+            Device (XHC) { Name (_PRW, Package (0x02) { 0x6D, 0x03 }) }
+            Device (TPD0) { Name (_HID, "DLL075B") }
+        }
+        """
+        dell_res = analyze_dsdt_sources([("DSDT.dsl", dell_dsdt)], xhub_active=True)
+        self.assertEqual(dell_res["platform"], "Laptop")
+        self.assertIn("PRW", dell_res["acpi_patches"])
+        self.assertIn("Disable Devices", dell_res["acpi_patches"])
+        self.assertIn("SMCDellSensors", dell_res["kexts"])
+        self.assertTrue(dell_res["signals"]["nonzero_mutex"])
+        self.assertTrue(dell_res["signals"]["ec_wide_fields"])
+        self.assertGreaterEqual(len(dell_res["diagnostics"]), 2)
+
+        # Mismatch warnings on Desktop DSDT
+        self.assertIsNotNone(check_patch_relevance("PNLF", desktop_res, xhub_active=True))
+        self.assertIsNotNone(check_patch_relevance("BATP", desktop_res, xhub_active=True))
+        self.assertIsNotNone(check_patch_relevance("USB Reset", desktop_res, xhub_active=True))
+        self.assertIsNone(check_patch_relevance("USBX", desktop_res, xhub_active=True))
+
+        self.assertIsNotNone(check_kext_relevance("SMCBatteryManager", desktop_res, xhub_active=True))
+        self.assertIsNotNone(check_kext_relevance("VoodooI2C", desktop_res, xhub_active=True))
+        self.assertIsNotNone(check_kext_relevance("USBToolBox", desktop_res, xhub_active=True))
+        self.assertIsNone(check_kext_relevance("Lilu", desktop_res, xhub_active=True))
+
+        # Regression test: toggle_kext & apply_dsdt_auto_detection must not fail on `checking` param
+        sess = UnifiedSession(APP_ROOT)
+        sess.xhub_sources = [("DSDT.dsl", SAMPLE_DSDT)]
+        sess.apply_dsdt_auto_detection(apply_patches=True, apply_kexts=True)
+        res = sess.toggle_kext(0, True)
+        self.assertTrue(res["checked"])
+
+        # Integrated Rule 1: Enabling BrcmPatchRAM3 on macOS 12+ auto-enables BlueToolFixup
+        from Scripts.datasets import kext_data
+        brcm_idx = kext_data.kext_index_by_name["BrcmPatchRAM3"]
+        btf_idx = kext_data.kext_index_by_name["BlueToolFixup"]
+        sess.k.uncheck_kext(btf_idx)
+        sess.toggle_kext(brcm_idx, True)
+        self.assertTrue(sess.k.kexts[btf_idx].checked, "BlueToolFixup must auto-enable for BrcmPatchRAM3 on macOS 12+")
+
+        # Integrated Rule 2: Desktop platform_override prevents false laptop patches/kexts from DSDT stubs
+        desktop_override = analyze_dsdt_sources([("DSDT.dsl", laptop_dsdt)], xhub_active=True, platform_override="Desktop")
+        self.assertEqual(desktop_override["platform"], "Desktop")
+        self.assertNotIn("PNLF", desktop_override["acpi_patches"])
+        self.assertNotIn("SMCBatteryManager", desktop_override["kexts"])
+        self.assertNotIn("BrightnessKeys", desktop_override["kexts"])
+
+        # Integrated Rule 3: set_platform_mode("Desktop") unchecks & marks laptop kexts/patches as platform_blocked
+        bat_idx = kext_data.kext_index_by_name["SMCBatteryManager"]
+        sess.toggle_kext(bat_idx, True)
+        self.assertTrue(sess.k.kexts[bat_idx].checked)
+        st = sess.set_platform_mode("Desktop")
+        self.assertFalse(sess.k.kexts[bat_idx].checked)
+        bat_entry = next(k for k in st["kexts"] if k["name"] == "SMCBatteryManager")
+        self.assertTrue(bat_entry["platform_blocked"])
+
+    def test_kext_bundles_and_conflict_exclusion(self):
+        from Scripts.datasets import kext_data
+        sess = UnifiedSession(APP_ROOT)
+        sess.macos_version = "24.99.99"
+        idx = kext_data.kext_index_by_name
+
+        # 1. Broadcom BT 1-paket: BrcmPatchRAM3 -> auto-enables BrcmFirmwareData + BlueToolFixup + Lilu + VirtualSMC
+        sess.toggle_kext(idx["BrcmPatchRAM3"], True)
+        for req in ("BrcmPatchRAM3", "BrcmFirmwareData", "BlueToolFixup", "Lilu", "VirtualSMC"):
+            self.assertTrue(sess.k.kexts[idx[req]].checked, f"{req} should be auto-enabled in 1 package")
+
+        # 2. Switching to Intel BT auto-disables Broadcom BT and bundles IntelBTPatcher + BlueToolFixup
+        sess.toggle_kext(idx["IntelBluetoothFirmware"], True)
+        self.assertTrue(sess.k.kexts[idx["IntelBluetoothFirmware"]].checked)
+        self.assertTrue(sess.k.kexts[idx["IntelBTPatcher"]].checked)
+        self.assertTrue(sess.k.kexts[idx["BlueToolFixup"]].checked)
+        self.assertFalse(sess.k.kexts[idx["BrcmPatchRAM3"]].checked)
+        self.assertFalse(sess.k.kexts[idx["BrcmFirmwareData"]].checked)
+
+        # 3. Wi-Fi conflict: SimpleBCM disables IOSkywalkFamily, IO80211FamilyLegacy, and itlwm
+        sess.toggle_kext(idx["itlwm"], True)
+        self.assertTrue(sess.k.kexts[idx["itlwm"]].checked)
+        sess.toggle_kext(idx["SimpleBCM"], True)
+        self.assertTrue(sess.k.kexts[idx["SimpleBCM"]].checked)
+        self.assertFalse(sess.k.kexts[idx["itlwm"]].checked)
+        self.assertFalse(sess.k.kexts[idx["IOSkywalkFamily"]].checked)
+
+        # 4. Touchpad I2C satellite mutual exclusion + VoodooI2C bundle
+        sess.toggle_kext(idx["VoodooI2CHID"], True)
+        self.assertTrue(sess.k.kexts[idx["VoodooI2C"]].checked)
+        self.assertTrue(sess.k.kexts[idx["VoodooI2CHID"]].checked)
+        sess.toggle_kext(idx["VoodooI2CELAN"], True)
+        self.assertTrue(sess.k.kexts[idx["VoodooI2C"]].checked)
+        self.assertTrue(sess.k.kexts[idx["VoodooI2CELAN"]].checked)
+        self.assertFalse(sess.k.kexts[idx["VoodooI2CHID"]].checked)
+
+        # 5. Realtek LAN & NullEthernet mutual exclusion
+        sess.toggle_kext(idx["NullEthernet"], True)
+        sess.toggle_kext(idx["RealtekRTL8111"], True)
+        self.assertFalse(sess.k.kexts[idx["NullEthernet"]].checked)
+        sess.toggle_kext(idx["LucyRTL8125Ethernet"], True)
+        self.assertTrue(sess.k.kexts[idx["LucyRTL8125Ethernet"]].checked)
+        self.assertFalse(sess.k.kexts[idx["RealtekRTL8111"]].checked)
+
+        # 6. WiFiTahoeBridge 1-package bundle on macOS Tahoe (Darwin 25) + disables SimpleBCM
+        sess.macos_version = "25.99.99"
+        sess.toggle_kext(idx["SimpleBCM"], True)
+        self.assertTrue(sess.k.kexts[idx["SimpleBCM"]].checked)
+        sess.toggle_kext(idx["WiFiTahoeBridge"], True)
+        for req in ("WiFiTahoeBridge", "Lilu", "AMFIPass", "IOSkywalkFamily", "IO80211FamilyLegacy", "AirPortBrcmNIC-Tahoe"):
+            self.assertTrue(sess.k.kexts[idx[req]].checked, f"{req} must be auto-enabled with WiFiTahoeBridge")
+        self.assertFalse(sess.k.kexts[idx["SimpleBCM"]].checked, "SimpleBCM must be auto-disabled when WiFiTahoeBridge is enabled")
+
+    def test_copy_smbios_old_to_new_plist(self):
+        import plistlib
+        sess = UnifiedSession(APP_ROOT)
+        with tempfile.TemporaryDirectory() as td:
+            old_p = Path(td) / "old_config.plist"
+            new_p = Path(td) / "new_config.plist"
+            old_cfg = {
+                "PlatformInfo": {
+                    "Generic": {
+                        "SystemProductName": "MacPro7,1",
+                        "SystemSerialNumber": "F5KTEST12345",
+                        "MLB": "F5K1234567890ABCD",
+                        "SystemUUID": "11111111-2222-3333-4444-555555555555",
+                        "ROM": b"\xaa\xbb\xcc\xdd\xee\xff",
+                    }
+                }
+            }
+            new_cfg = {
+                "PlatformInfo": {
+                    "Generic": {
+                        "SystemProductName": "iMac20,1",
+                        "SystemSerialNumber": "NEWGEN000000",
+                        "MLB": "NEWMLB00000000000",
+                        "SystemUUID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+                        "ROM": b"\x11\x22\x33\x44\x55\x66",
+                    }
+                }
+            }
+            old_p.write_bytes(plistlib.dumps(old_cfg))
+            new_p.write_bytes(plistlib.dumps(new_cfg))
+
+            sess.import_smbios_from_plist(str(old_p))
+            self.assertEqual(sess.smbios_model, "MacPro7,1")
+            res = sess.apply_imported_smbios_to_plist(str(new_p))
+            self.assertTrue(Path(res["backup"]).is_file())
+
+            updated = plistlib.loads(new_p.read_bytes())["PlatformInfo"]["Generic"]
+            self.assertEqual(updated["SystemProductName"], "MacPro7,1")
+            self.assertEqual(updated["SystemSerialNumber"], "F5KTEST12345")
+            self.assertEqual(updated["MLB"], "F5K1234567890ABCD")
+            self.assertEqual(updated["SystemUUID"], "11111111-2222-3333-4444-555555555555")
+            self.assertEqual(updated["ROM"], b"\xaa\xbb\xcc\xdd\xee\xff")
+
+    def test_desktop_web_server_api(self):
+        session = UnifiedSession(APP_ROOT)
+        httpd = start_desktop_server(session, port=0, open_window=False)
+        port = httpd.server_address[1]
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(f"http://127.0.0.1:{port}/api/health", timeout=5) as r:
+                data = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(data["ok"])
+            with opener.open(f"http://127.0.0.1:{port}/api/state", timeout=5) as r:
+                data = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(data["ok"])
+                self.assertEqual(data["data"]["unified_ssdt"]["name"], "SSDT-UNIFIED")
+                self.assertIn("pci_cosmetic", data["data"])
+            with opener.open(f"http://127.0.0.1:{port}/api/pci-cosmetic/preview", timeout=5) as r:
+                data = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(data["ok"])
+            with opener.open(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                html = r.read().decode("utf-8")
+                self.assertIn("OpCore XHUB", html)
+                self.assertIn("PCI Cosmetic SSDT", html)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_pci_cosmetic_ssdt_and_conflict_guard(self):
+        # 1. Verify helpers ported from PCIDevice.swift
+        self.assertEqual(pci_cosmetic.acpi_device_path("PNP0A03", 0), "PciRoot(0x0)")
+        self.assertEqual(pci_cosmetic.acpi_device_path("PNP0A08", 0), "PciRoot(0x0)")
+        self.assertEqual(
+            pci_cosmetic.slot_name_from_device_path("PciRoot(0x0)/Pci(0x1C,0x0)/Pci(0x0,0x0)"),
+            "Internal@0,28,0/0,0",
+        )
+        self.assertEqual(pci_cosmetic.shadow_id_from_name("pci8086,9b41"), (0x9B41 << 16) | 0x8086)
+        self.assertEqual(pci_cosmetic.class_code_to_device_type(0x028000), "Network controller")
+        self.assertEqual(
+            pci_cosmetic.normalize_acpi_path_for_asl("\\_SB.PCI0.RP01.PXSX"),
+            "\\_SB_.PCI0.RP01.PXSX",
+        )
+
+        # 2. Extract unsupported PCI devices from Report.json / disabled_devices
+        disabled = {
+            "Discrete GPU: NVIDIA GeForce RTX 4060": {
+                "Bus Type": "PCI",
+                "Device Type": "Discrete GPU",
+                "Device ID": "10DE-28E0",
+                "PCI Path": "PciRoot(0x0)/Pci(0x1,0x0)/Pci(0x0,0x0)",
+                "ACPI Path": "\\_SB.PCI0.PEG0.PEGP",
+            },
+            "Network: MediaTek Wi-Fi 6E MT7922": {
+                "Bus Type": "PCI",
+                "Device Type": "WiFi",
+                "Device ID": "14C3-0616",
+                "PCI Path": "PciRoot(0x0)/Pci(0x1C,0x0)/Pci(0x0,0x0)",
+                "ACPI Path": "\\_SB.PCI0.RP01.PXSX",
+            },
+        }
+        devs = pci_cosmetic.extract_from_hardware_report(
+            org_report=None,
+            customized_hardware={},
+            disabled_devices=disabled,
+            only_unsupported=True,
+        )
+        self.assertEqual(len(devs), 2)
+
+        # 3. Conflict guard: simulate DSDT/Tool Hackie already having _DSM on PEGP
+        ssdt_existing_dsm = r"""
+        DefinitionBlock ("", "SSDT", 2, "OEM", "EXIST", 0x00000000)
+        {
+            External (_SB_.PCI0.PEG0.PEGP, DeviceObj)
+            Scope (\_SB_.PCI0.PEG0.PEGP)
+            {
+                Method (_DSM, 4, NotSerialized) { Return (Zero) }
+            }
+        }
+        """
+        pci_cosmetic.apply_conflict_checks(devs, acpi_sources=[("EXISTING.dsl", ssdt_existing_dsm)])
+        by_path = {d.acpi_path: d for d in devs}
+        # PEGP has existing _DSM + valid PCI Path -> Darwin-only Replacement Device (no _DSM->XDSM rename!)
+        self.assertTrue(by_path["\\_SB_.PCI0.PEG0.PEGP"].enabled)
+        self.assertEqual(by_path["\\_SB_.PCI0.PEG0.PEGP"].injection_mode, "acpi_replace")
+        self.assertTrue(by_path["\\_SB_.PCI0.RP01.PXSX"].enabled)
+        self.assertEqual(by_path["\\_SB_.PCI0.RP01.PXSX"].injection_mode, "acpi_dsm")
+        self.assertEqual(by_path["\\_SB_.PCI0.RP01.PXSX"].conflict_reason, "")
+
+        # Also verify PCIe Bridge -> Child Endpoint Device & ISA Bridge -> Blocked
+        bridge_dev = pci_cosmetic.PCICosmeticDevice(
+            name="Intel PEG60", acpi_path="\\_SB.PC00.PEG0",
+            device_path="PciRoot(0x0)/Pci(0x6,0x0)", slot_name="Internal@0,6,0",
+            device_type="PCI bridge", class_code=0x060400, enabled=True,
+        )
+        lpcb_dev = pci_cosmetic.PCICosmeticDevice(
+            name="Intel LPC", acpi_path="\\_SB.PC00.LPCB",
+            device_path="PciRoot(0x0)/Pci(0x1F,0x0)", slot_name="Internal@0,31,0",
+            device_type="ISA bridge", class_code=0x060100, enabled=True,
+        )
+        all_devs = devs + [bridge_dev, lpcb_dev]
+        pci_cosmetic.apply_conflict_checks(all_devs, acpi_sources=[("EXISTING.dsl", ssdt_existing_dsm)])
+        self.assertEqual(bridge_dev.injection_mode, "acpi_child")
+        self.assertEqual(bridge_dev.target_device_name, "SSD0")
+        self.assertEqual(lpcb_dev.injection_mode, "blocked")
+        self.assertFalse(lpcb_dev.enabled)
+
+        # 4. Generate 100% Full-SSDT SSDT-PCICOSM.dsl (zero _DSM->XDSM renames) and verify REAL iasl compilation
+        pci_dsl, included, warns = pci_cosmetic.generate_pci_cosmetic_dsl(all_devs, darwin_check="osi")
+        self.assertIsNotNone(pci_dsl)
+        self.assertEqual(len(included), 3)
+        self.assertIn("a0b5b7c6-1318-441c-b0c9-fe695eaf949b", pci_dsl)
+        self.assertIn("Built-In", pci_dsl)
+        self.assertIn("Slot-1", pci_dsl)
+        self.assertIn("MediaTek Wi-Fi 6E MT7922", pci_dsl)
+        self.assertIn("Device (SSD0)", pci_dsl)
+        self.assertEqual(pci_cosmetic.build_dsm_rename_patches(all_devs), [])
+
+        iasl_bin = xhub.find_iasl()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            # Compile merged SSDT-UNIFIED with SSDT-EC + SSDT-PLUG + SSDT-PCICOSM
+            mres = merge_and_compile_ssdts(
+                sources=[
+                    ("SSDT-EC.dsl", SAMPLE_SSDT_EC),
+                    ("SSDT-PLUG.dsl", SAMPLE_SSDT_PLUG),
+                    ("SSDT-PCICOSM.dsl", pci_dsl),
+                ],
+                output_dir=out_dir,
+                iasl_path=iasl_bin,
+                output_name="SSDT-UNIFIED",
+                clean_other_amls=True,
+            )
+            self.assertTrue(mres.success, f"iasl merged compile failed: {mres.compiler_output}")
+            if iasl_bin:
+                self.assertIsNotNone(mres.aml_path)
+                self.assertTrue(mres.aml_path.is_file())
+
+    def test_ocat_engine_validate_migrate_audit_and_api(self):
+        import plistlib
+        from core.ocat_engine import OCATEngine, jsonable_to_plist, plist_to_jsonable
+
+        # 1. Lossless <data> hex round-trip
+        orig = {"ROM": b"\xaa\xbb\xcc\x01", "Enabled": True, "Nested": [{"Find": b"\x5f\x44\x53\x4d"}]}
+        rt = jsonable_to_plist(plist_to_jsonable(orig))
+        self.assertEqual(rt, orig)
+
+        eng = OCATEngine(str(APP_ROOT))
+        sample_p = eng.get_sample_plist_path()
+        self.assertIsNotNone(sample_p, "Sample.plist should exist in OCK_Files/OpenCorePkg")
+
+        with tempfile.TemporaryDirectory() as td:
+            efi = Path(td) / "EFI"
+            oc = efi / "OC"
+            (oc / "ACPI").mkdir(parents=True)
+            (oc / "Kexts" / "Lilu.kext" / "Contents" / "MacOS").mkdir(parents=True)
+            (oc / "Drivers").mkdir(parents=True)
+            (oc / "Tools").mkdir(parents=True)
+
+            # Create dummy ACPI/Kext/Driver files on disk
+            (oc / "ACPI" / "SSDT-UNIFIED.aml").write_bytes(b"SSDT")
+            (oc / "Kexts" / "Lilu.kext" / "Contents" / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleExecutable": "Lilu", "CFBundleShortVersionString": "1.6.0"})
+            )
+            (oc / "Kexts" / "Lilu.kext" / "Contents" / "MacOS" / "Lilu").write_bytes(b"\xcf\xfa\xed\xfe")
+            (oc / "Drivers" / "OpenRuntime.efi").write_bytes(b"MZ")
+
+            # Seed config.plist with an obsolete key and missing Booter.Quirks key
+            cfg = plistlib.loads(Path(sample_p).read_bytes())
+            for k in list(cfg.keys()):
+                if k.startswith("#WARNING"):
+                    del cfg[k]
+            cfg["ACPI"]["Add"] = []
+            cfg["Kernel"]["Add"] = []
+            cfg["UEFI"]["Drivers"] = []
+            cfg["Misc"]["Tools"] = []
+            cfg["Booter"]["Quirks"]["ObsoleteTestKey"] = True
+            cfg["Booter"]["Quirks"].pop("AvoidRuntimeDefrag", None)
+
+            cfg_p = oc / "config.plist"
+            cfg_p.write_bytes(plistlib.dumps(cfg))
+
+            st = eng.load_config(str(cfg_p))
+            self.assertTrue(st["loaded"])
+
+            # 2. Smart Schema Sync adds missing key and removes obsolete key
+            mig = eng.sync_with_sample_schema(remove_obsolete=True)
+            self.assertGreaterEqual(mig["added_count"], 1)
+            self.assertIn("Booter.Quirks.ObsoleteTestKey", mig["removed_keys"])
+            self.assertIn("AvoidRuntimeDefrag", eng.config_data["Booter"]["Quirks"])
+
+            # 3. Disk -> Plist Sync auto-populates SSDT-UNIFIED.aml, Lilu.kext, OpenRuntime.efi
+            synced = eng.sync_efi_entries_from_disk(remove_missing=True)
+            self.assertEqual(len(eng.config_data["ACPI"]["Add"]), 1)
+            self.assertEqual(eng.config_data["Kernel"]["Add"][0]["ExecutablePath"], "Contents/MacOS/Lilu")
+            self.assertEqual(synced["audit"]["acpi"]["missing"], 0)
+            self.assertEqual(synced["audit"]["kexts"]["missing"], 0)
+
+            # 4. Quirks Preset application
+            pres = eng.apply_preset("intel_desktop_modern")
+            self.assertEqual(pres["preset_id"], "intel_desktop_modern")
+            self.assertTrue(eng.config_data["Booter"]["Quirks"]["DevirtualiseMmio"])
+
+            # 5. Save & Diff
+            save_res = eng.save_config(create_backup=True)
+            self.assertTrue(Path(save_res["backup_path"]).is_file())
+            diff_res = eng.diff_configs(sample_p)
+            self.assertGreater(diff_res["added_lines"] + diff_res["removed_lines"], 0)
+
+        # 6. Verify official ocvalidate on Results/EFI/OC/config.plist if present
+        res_plist = APP_ROOT / "Results" / "EFI" / "OC" / "config.plist"
+        if res_plist.is_file() and eng.get_ocvalidate_path():
+            val = eng.validate_config(str(res_plist))
+            self.assertEqual(val["engine"], "ocvalidate")
+            self.assertTrue(val["ok"], f"ocvalidate failed: {val['raw']}")
+
+    def test_macrecovery_and_usb_bootloader_install(self):
+        import os
+        from core.macrecovery_engine import MacRecoveryEngine
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            eng = MacRecoveryEngine(str(root))
+            ids = [c["id"] for c in eng.get_catalog()]
+            self.assertIn("tahoe-26", ids)
+            self.assertIn("sequoia-15", ids)
+
+            # Seed fake built EFI + fake downloaded macOS Recovery
+            src_efi = root / "Results" / "EFI"
+            (src_efi / "BOOT").mkdir(parents=True)
+            (src_efi / "OC").mkdir(parents=True)
+            (src_efi / "BOOT" / "BOOTx64.efi").write_bytes(b"BOOT")
+            (src_efi / "OC" / "OpenCore.efi").write_bytes(b"OC")
+            (src_efi / "OC" / "config.plist").write_bytes(b"<plist/>")
+
+            rec_dir = root / "Saved" / "macOS_Recovery" / "tahoe-26" / "com.apple.recovery.boot"
+            rec_dir.mkdir(parents=True)
+            (rec_dir / "BaseSystem.dmg").write_bytes(b"DMG" * 1024)
+            (rec_dir / "BaseSystem.chunklist").write_bytes(b"CHKL")
+
+            # Seed simulated USB target with an old EFI to verify auto-backup
+            usb_dir = root / "FakeUSB"
+            (usb_dir / "EFI" / "OC").mkdir(parents=True)
+            (usb_dir / "EFI" / "OC" / "old.txt").write_text("old")
+
+            res = eng.install_to_usb_bootloader(
+                target_root=str(usb_dir),
+                recovery_id="tahoe-26",
+                efi_dir=str(src_efi),
+                include_efi=True,
+                include_recovery=True,
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(Path(res["backup_path"]).is_dir())
+            self.assertTrue(all(res["verified"].values()), f"Missing boot files: {res['verified']}")
+
+            # Safety guard: refuse C:\ on Windows
+            if os.name == "nt":
+                with self.assertRaises(ValueError):
+                    eng.install_to_usb_bootloader("C:\\", recovery_id="tahoe-26", efi_dir=str(src_efi))
+
+    def test_brightness_keys_dsdt_scan_and_ssdt_generation(self):
+        from core import brightness_keys
+
+        laptop_dsdt = """
+DefinitionBlock ("", "DSDT", 2, "TEST", "LAPTOP", 0x00000000)
+{
+    Scope (_SB)
+    {
+        Device (PCI0)
+        {
+            Device (IGPU)
+            {
+                Name (_ADR, 0x00020000)
+                Device (LCD) { Name (_ADR, 0x0110) }
+                Method (BRT6, 2, NotSerialized) { }
+            }
+            Device (LPCB)
+            {
+                Device (EC0)
+                {
+                    Name (_HID, "PNP0C09")
+                    Method (_Q11, 0, NotSerialized) { Notify (^^IGPU.LCD, 0x87) }
+                    Method (_Q12, 0, NotSerialized) { Notify (^^IGPU.LCD, 0x86) }
+                }
+                Device (PS2K)
+                {
+                    Name (_HID, "PNP0303")
+                }
+            }
+        }
+    }
+}
+"""
+        scan = brightness_keys.scan_dsdt_brightness_paths([("dsdt.dsl", laptop_dsdt)])
+        self.assertTrue(scan["dsdt_loaded"])
+        self.assertEqual(scan["suggested_ec"], "\\_SB_.PCI0.LPCB.EC0_")
+        self.assertEqual(scan["suggested_ps2k"], "\\_SB_.PCI0.LPCB.PS2K")
+        self.assertEqual(scan["suggested_down"], "_Q11")
+        self.assertEqual(scan["suggested_up"], "_Q12")
+        self.assertEqual(scan["suggested_mode"], "ec_qxx")
+        self.assertTrue(scan["has_standard_0x86_0x87"])
+
+        iasl_bin = xhub.find_iasl()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            # Compile & merge all 3 modes + ACPIDebug tracer cleanly with iasl.exe
+            for mode in ("ec_qxx", "dell_brt6", "ps2_map"):
+                cfg = brightness_keys.BrightnessKeyConfig(
+                    enabled=True,
+                    mode=mode,
+                    ec_path=scan["suggested_ec"],
+                    ps2k_path=scan["suggested_ps2k"],
+                    igpu_path=scan["suggested_igpu"],
+                    down_method="_Q11",
+                    up_method="_Q12",
+                    down_scancode="e04c",
+                    up_scancode="e054",
+                )
+                dsl, renames = brightness_keys.generate_brightness_dsl(cfg)
+                if mode == "ec_qxx":
+                    self.assertEqual(len(renames), 2)
+                    self.assertEqual(renames[0]["Find"], b"_Q11")
+                    self.assertEqual(renames[0]["Replace"], b"XQ11")
+                elif mode == "dell_brt6":
+                    self.assertEqual(len(renames), 1)
+                    self.assertEqual(renames[0]["Find"], b"BRT6\x02")
+                else:
+                    self.assertEqual(len(renames), 0)
+                    self.assertIn('"e04c=6b"', dsl)
+
+                mres = merge_and_compile_ssdts(
+                    sources=[("SSDT-EC.dsl", SAMPLE_SSDT_EC), ("SSDT-BKEY.dsl", dsl)],
+                    output_dir=out_dir,
+                    iasl_path=iasl_bin,
+                    output_name=f"SSDT-U-{mode}",
+                    clean_other_amls=False,
+                )
+                self.assertTrue(mres.success, f"Mode {mode} compile failed: {mres.compiler_output}")
+
+            dbg_dsl, dbg_ren = brightness_keys.generate_acpidebug_helper_dsl(scan["suggested_ec"], ["_Q11", "_Q12"])
+            self.assertEqual(len(dbg_ren), 2)
+            self.assertIn("RMDT.PUSH", dbg_dsl)
+
+    def test_intel_lan_exclusion_xhci_guard_amd_sensor_and_auto_acpi(self):
+        from Scripts.datasets import kext_data
+
+        sess = UnifiedSession(APP_ROOT)
+        sess.macos_version = "25.99.99"  # macOS 26 Tahoe
+        idx = kext_data.kext_index_by_name
+
+        # 1. IntelMausiEthernet & AppleIGC must be mutually exclusive
+        sess.toggle_kext(idx["AppleIGC"], True)
+        self.assertTrue(sess.k.kexts[idx["AppleIGC"]].checked)
+        self.assertFalse(sess.k.kexts[idx["IntelMausiEthernet"]].checked)
+
+        sess.toggle_kext(idx["IntelMausiEthernet"], True)
+        self.assertTrue(sess.k.kexts[idx["IntelMausiEthernet"]].checked)
+        self.assertFalse(sess.k.kexts[idx["AppleIGC"]].checked)
+
+        # Even if DSDT has Device (GLAN), apply_dsdt_auto_detection with AppleIGC active keeps AppleIGC only
+        glan_dsdt = """
+DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
+{
+    Scope (_SB) { Device (PCI0) { Device (GLAN) { Name (_ADR, 0x001F0006) } } }
+}
+"""
+        sess.xhub_sources = [("DSDT.dsl", glan_dsdt)]
+        sess.toggle_kext(idx["AppleIGC"], True)
+        sess.apply_dsdt_auto_detection(apply_patches=False, apply_kexts=True)
+        self.assertFalse(
+            sess.k.kexts[idx["AppleIGC"]].checked and sess.k.kexts[idx["IntelMausiEthernet"]].checked,
+            "AppleIGC and IntelMausiEthernet must never be active together",
+        )
+
+        # 2. XHCI-unsupported skipped automatically when XHUB USB Mapper is active, unless selected manually
+        sess.hardware_report = {
+            "Motherboard": {"Name": "ASUS ROG", "Chipset": "Z690", "Platform": "Desktop"},
+            "CPU": {"Manufacturer": "Intel", "Processor Name": "Core i7-12700K", "Codename": "Alder Lake-S", "Core Count": "12", "CPU Count": "1", "SIMD Features": "SSE4.2, AVX2"},
+            "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+            "GPU": {
+                "AMD Radeon RX 6700 XT": {
+                    "Manufacturer": "AMD",
+                    "Device Type": "Discrete GPU",
+                    "Device ID": "1002-73DF",
+                    "Codename": "Navi 22",
+                }
+            },
+            "Network": {"Intel I225-V": {"Bus Type": "PCI", "Device ID": "8086-15F3"}},
+            "Sound": {},
+            "USB Controllers": {"ASMedia USB3": {"Bus Type": "PCI", "Device ID": "1B21-1142", "Subsystem ID": "00000000"}},
+            "Bluetooth": {},
+            "SD Controller": {},
+            "Storage Controllers": {},
+            "Input": {},
+            "System Devices": {},
+        }
+        sess.customized_hardware = sess.hardware_report
+        sess.smbios_model = "MacPro7,1"
+        sess.select_macos_version("25.99.99")
+
+        self.assertTrue(sess.k.kexts[idx["AppleIGC"]].checked)
+        self.assertFalse(sess.k.kexts[idx["IntelMausiEthernet"]].checked)
+        self.assertFalse(sess.k.kexts[idx["XHCI-unsupported"]].checked, "XHCI-unsupported must NOT be mandatory when XHUB is enabled")
+        # 3. AMD dGPU (RDNA 2 on macOS Tahoe) must auto-enable SMCRadeonSensors
+        self.assertTrue(sess.k.kexts[idx["SMCRadeonSensors"]].checked, "SMCRadeonSensors must auto-enable for AMD dGPU")
+        self.assertTrue(sess.k.kexts[idx["NootRX"]].checked)
+
+        # Manual override: user manually enables XHCI-unsupported -> must stay checked!
+        res = sess.toggle_kext(idx["XHCI-unsupported"], True)
+        self.assertTrue(res["checked"])
+        self.assertTrue(sess.k.kexts[idx["XHCI-unsupported"]].checked)
+        sess.enforce_smart_kext_rules()
+        self.assertTrue(sess.k.kexts[idx["XHCI-unsupported"]].checked)
+
+        # 4. Auto-load extracted ACPI folder from SysReport/ACPI when path is omitted
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            acpi_dir = tmp_root / "SysReport" / "ACPI"
+            acpi_dir.mkdir(parents=True)
+            (acpi_dir / "DSDT.dsl").write_text(SAMPLE_DSDT, encoding="utf-8")
+
+            s2 = UnifiedSession(tmp_root)
+            self.assertEqual(Path(s2.get_extracted_acpi_dir() or ""), acpi_dir)
+
+            httpd = start_desktop_server(s2, port=0, open_window=False)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/xhub/load-acpi",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=30) as r:
+                    payload = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(payload["ok"])
+                    self.assertGreaterEqual(payload["data"]["tables_loaded"], 1)
+                    self.assertEqual(payload["data"]["xhub"]["extracted_acpi_dir"], str(acpi_dir))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_ui_style_manager_api_and_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            sess = UnifiedSession(tmp_root)
+            httpd = start_desktop_server(sess, port=0, open_window=False)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                # 1. GET /api/ui-style default
+                with opener.open(f"http://127.0.0.1:{port}/api/ui-style", timeout=5) as r:
+                    st = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(st["ok"])
+                    self.assertEqual(st["active"]["chrome"], "floating")
+
+                # 2. PUT /api/ui-style with valid + invalid tokens & presets
+                body = json.dumps({
+                    "active": {
+                        "mode": "light",
+                        "uistyle": "y2k-aero",
+                        "chrome": "floating",
+                        "palette": "custom",
+                        "bars": "color",
+                        "custom": {"primary": "#0B88C9", "bg": "not-hex", "surface": "#ffffff", "text": "#06384d"},
+                    },
+                    "presets": [{"id": "p1", "name": "Siang Aero", "style": {"mode": "light", "uistyle": "y2k-aero"}}],
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/ui-style",
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    method="PUT",
+                )
+                with opener.open(req, timeout=5) as r:
+                    saved = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(saved["ok"])
+                    self.assertEqual(saved["active"]["uistyle"], "y2k-aero")
+                    self.assertEqual(saved["active"]["custom"]["primary"], "#0b88c9")
+                    self.assertEqual(saved["active"]["custom"]["bg"], "")
+                    self.assertEqual(len(saved["presets"]), 1)
+
+                # Verify persisted to Saved/ui_style.json & re-read via GET
+                self.assertTrue((tmp_root / "Saved" / "ui_style.json").is_file())
+                with opener.open(f"http://127.0.0.1:{port}/api/ui-style", timeout=5) as r:
+                    again = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(again["active"]["palette"], "custom")
+                    self.assertEqual(again["presets"][0]["name"], "Siang Aero")
+
+                # 2b. Verify updated 10 themes + 3 chromes (emerald-notch, cyan-wave, mediline)
+                body2 = json.dumps({
+                    "active": {"mode": "dark", "uistyle": "cyan-wave", "chrome": "mediline", "palette": "blue"},
+                }).encode("utf-8")
+                req2 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/ui-style",
+                    data=body2,
+                    headers={"Content-Type": "application/json"},
+                    method="PUT",
+                )
+                with opener.open(req2, timeout=5) as r:
+                    saved2 = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(saved2["ok"])
+                    self.assertEqual(saved2["active"]["uistyle"], "cyan-wave")
+                    self.assertEqual(saved2["active"]["chrome"], "mediline")
+
+                # 3. Verify static UI Style Manager assets serve cleanly
+                for asset_path, needle in (
+                    ("/", "data-chrome-opt"),
+                    ("/style.css", "emerald-notch"),
+                    ("/style-manager.js", "selectUiStyle"),
+                ):
+                    with opener.open(f"http://127.0.0.1:{port}{asset_path}", timeout=5) as r:
+                        txt = r.read().decode("utf-8")
+                        self.assertIn(needle, txt)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_hardware_tab_aml_dsl_input(self):
+        """Hardware & macOS tab exposes AML/DSL input and /api/xhub/load-acpi accepts .dsl/.aml with allow_no_usb."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            dsl_no_usb = tmp_root / "SSDT-EC.dsl"
+            dsl_no_usb.write_text(SAMPLE_SSDT_EC, encoding="utf-8")
+            dsl_with_usb = tmp_root / "DSDT.dsl"
+            dsl_with_usb.write_text(SAMPLE_DSDT, encoding="utf-8")
+
+            session = UnifiedSession(root_dir=tmp_root)
+            httpd = start_desktop_server(session, port=0, open_window=False)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                # 1. Verify Hardware & macOS tab HTML contains the AML/DSL input controls
+                with opener.open(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    html = r.read().decode("utf-8")
+                    for dom_id in (
+                        "input-hw-acpi-path",
+                        "btn-hw-browse-aml",
+                        "btn-hw-load-acpi",
+                        "btn-browse-acpi-file",
+                        "hw-acpi-status",
+                        "btn-pci-load-dsdt",
+                        "input-pci-dsdt-path",
+                        "btn-pci-browse-dsdt",
+                        "btn-pci-scan-dsdt",
+                    ):
+                        self.assertIn(dom_id, html)
+
+                # 2. Load a .dsl without USB hubs using allow_no_usb=True (as Hardware tab does)
+                req1 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/xhub/load-acpi",
+                    data=json.dumps({"path": str(dsl_no_usb), "allow_no_usb": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req1, timeout=10) as r:
+                    res1 = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(res1["ok"])
+                    self.assertEqual(res1["data"]["tables_loaded"], 1)
+                    self.assertEqual(res1["data"]["controllers_total"], 0)
+
+                # 3. Load a .dsl with USB hubs
+                req2 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/xhub/load-acpi",
+                    data=json.dumps({"path": str(dsl_with_usb), "allow_no_usb": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req2, timeout=10) as r:
+                    res2 = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(res2["ok"])
+                    self.assertEqual(res2["data"]["tables_loaded"], 1)
+                    self.assertEqual(res2["data"]["controllers_total"], 2)
+
+                with opener.open(f"http://127.0.0.1:{port}/api/state", timeout=5) as r:
+                    st = json.loads(r.read().decode("utf-8"))["data"]
+                    self.assertTrue(st["acpi_loaded"])
+                    self.assertEqual(st["hardware_source"], "dsdt")
+                    self.assertEqual(st["xhub"]["acpi_paths"][0], str(dsl_with_usb.resolve()))
+                    self.assertTrue(st["motherboard"].get("Name"))
+                    self.assertTrue(st["cpu"].get("Processor Name"))
+                    self.assertTrue(st["bios"].get("Firmware Type"))
+                    self.assertGreater(len(st["available_macos_versions"]), 0)
+                    self.assertTrue(st["smbios_model"])
+                    self.assertGreater(len(st["usb_controllers"]), 0)
+
+                # 4. Verify macOS version & SMBIOS selection work in DSDT-only mode
+                req3 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/macos/select",
+                    data=json.dumps({"version": "23.99.99"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req3, timeout=5) as r:
+                    st3 = json.loads(r.read().decode("utf-8"))["data"]
+                    self.assertEqual(st3["macos_version"], "23.99.99")
+
+                req4 = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/smbios/select",
+                    data=json.dumps({"model": "MacBookPro16,2"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req4, timeout=5) as r:
+                    st4 = json.loads(r.read().decode("utf-8"))["data"]
+                    self.assertEqual(st4["smbios_model"], "MacBookPro16,2")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    @unittest.skipUnless(sys.platform == "darwin", "Live macOS scan test only runs on macOS")
+    def test_macos_live_hardware_scan(self):
+        """POST /api/report/export scans live macOS hardware into a valid Report_macOS.json."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            session = UnifiedSession(root_dir=tmp_root)
+            res = session.export_hardware_report_system()
+            self.assertTrue((tmp_root / "SysReport" / "Report_macOS.json").is_file())
+            st = res["state"]
+            self.assertEqual(st["hardware_source"], "report")
+            self.assertTrue(st["cpu"].get("Processor Name"))
+            self.assertTrue(st["smbios_model"])
+            self.assertGreater(len(st["available_macos_versions"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
