@@ -1227,12 +1227,15 @@ def _render_dsm_block(
     indent: str = "        ",
     layout_id: Optional[int] = None,
     spoof_device_id: str = "",
+    spoof_name: str = "",
 ) -> List[str]:
     entries: List[Tuple[str, List[str]]] = [
         ("AAPL,slot-name", [f'"{slot}"']),
         ("device_type", [f'"{dtype}"']),
         ("model", [f'"{model}"']),
     ]
+    if spoof_name:
+        entries.append(("name", [f'"{_sanitize_asl_string(spoof_name)}"']))
     if layout_id is not None and int(layout_id) > 0:
         entries.append(("layout-id", [_u32_le_bytes_asl(int(layout_id))]))
     dev_id_int = _parse_spoof_device_id(spoof_device_id)
@@ -1492,6 +1495,8 @@ def generate_pci_cosmetic_dsl(
             parent_p, _, oem_leaf = dev.acpi_path.rpartition(".")
             repl_name = dev.target_device_name or "COSM"
             pci_adr = _pci_adr_from_device_path(dev.device_path) or 0
+            is_sata_repl = repl_name in ("SATA", "SATX") or (dev.class_code >> 8) == 0x0106
+            sata_spoof_name = "pci8086,a182" if (is_sata_repl and dev.vendor_id in (0, PCIVendor.INTEL)) else ""
             lines.extend([
                 f"    // {model}{ven_str} -> Darwin-only Replacement ({oem_leaf} -> {repl_name})",
                 f"    Scope ({dev.acpi_path})",
@@ -1513,8 +1518,20 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="            ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                    spoof_name=sata_spoof_name,
                 )
             )
+            if is_sata_repl:
+                lines.append("")
+                for prt_i in range(6):
+                    adr_hex = f"0x{prt_i:04X}FFFF" if prt_i > 0 else "0xFFFF"
+                    lines.extend([
+                        f"            Device (PRT{prt_i})",
+                        "            {",
+                        f"                Name (_ADR, {adr_hex})",
+                        '                Name (_CID, "hdd-power-off")',
+                        "            }",
+                    ])
             lines.extend(["        }", "    }", ""])
 
     # Emit grouped GPU PCIe Switch devices (e.g. PEG1.PEGP -> BRG0 -> GFX0 + HDAU, or AMD GPP8 -> BRG0 -> BRG1 -> GFX0 + HDAU)
