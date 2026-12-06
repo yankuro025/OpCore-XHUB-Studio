@@ -78,6 +78,10 @@ python3 OpCore-XHUB.py --web --port 8765
 6. **Tab 6 — Build Unified EFI**
    - Klik **Build Unified EFI** → hasil EFI lengkap tersimpan di `Results/EFI/` dengan **1 file `EFI/OC/ACPI/SSDT-UNIFIED.aml`**.
 
+> [!NOTE]
+> **Catatan Alami untuk Mesin Lain:**
+> Jika di mesin lain hanya memuat file `DSDT.aml` saja (tanpa `Report.json`), DSDT memang tidak menyimpan PCI ID kartu **Wi-Fi**, **LAN Ethernet**, **Audio Codec**, dan **dGPU diskrit**. Jadi untuk hasil 100% akurat di mesin lain, tetap disarankan menggabungkan **`Report.json` (Windows)** / **`Scan from This Mac` (macOS)** + **DSDT/ACPI**.
+
 ### 3. Mode CLI & Subcommand
 
 ```bash
