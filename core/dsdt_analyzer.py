@@ -149,7 +149,13 @@ def analyze_dsdt_sources(
     has_nvme = bool(re.search(r'\bDEVICE\s*\(\s*(NVME|NVM0|ANS2|PXSX|SAT0|SATA)\b', upper))
     has_hedt_unc = bool(re.search(r'\bDEVICE\s*\(\s*UNC0\b', upper))
     has_pc00 = bool(re.search(r'\bDEVICE\s*\(\s*PC00\b', upper))
-    has_intel_hybrid = (not has_amd_gpp) and has_pc00 and has_awac and (len(re.findall(r'"ACPI0007"', upper)) >= 12)
+    has_alder_sig = bool(re.search(r'\bDEVICE\s*\(\s*(PLMT|VMD0|GNA0)\b', upper))
+    has_intel_hybrid = (
+        (not has_amd_gpp)
+        and has_pc00
+        and has_awac
+        and (has_alder_sig or len(re.findall(r'"ACPI0007"', upper)) >= 20)
+    )
     has_dgpu_off = is_laptop and has_igpu and has_dgpu_off_scoped
     has_adp1 = bool(re.search(r'"ACPI0003"|\bDEVICE\s*\(\s*ADP[01]\b', upper))
     has_nonzero_mutex = bool(re.search(r'\bMUTEX\s*\(\s*[A-Z0-9_]+\s*,\s*(?:0X0?[1-9A-F]|[1-9]\d*)\s*\)', upper))

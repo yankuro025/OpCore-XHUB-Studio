@@ -834,8 +834,13 @@ def extract_from_hardware_report(
 _DSDT_PCI_HINTS: Dict[str, Tuple[str, str, int]] = {
     "IGPU": ("Intel Integrated Graphics (IGPU)", "VGA compatible controller", 0x030000),
     "GFX0": ("Graphics Controller (GFX0)", "VGA compatible controller", 0x030000),
+    "VGA_": ("AMD Radeon Vega Integrated Graphics (VGA)", "VGA compatible controller", 0x030000),
     "PEGP": ("Discrete Graphics (PEGP)", "Display controller", 0x030000),
     "NVDR": ("NVIDIA Discrete GPU (NVDR)", "3D controller", 0x030200),
+    "PSP_": ("AMD Platform Security Processor (PSP)", "Encryption controller", 0x108000),
+    "MP2C": ("AMD Sensor Fusion Hub (MP2C)", "System peripheral", 0x088000),
+    "SMB_": ("SMBus Controller (SMB)", "SMBus", 0x0C0500),
+    "SDIO": ("SD Host Controller (SDIO)", "SD Host controller", 0x080500),
     "HDAS": ("HD Audio Controller (HDAS)", "Audio device", 0x040300),
     "HDEF": ("HD Audio Controller (HDEF)", "Audio device", 0x040300),
     "AZAL": ("HD Audio Controller (AZAL)", "Audio device", 0x040300),
@@ -876,7 +881,7 @@ _DSDT_PCI_HINTS: Dict[str, Tuple[str, str, int]] = {
     "THC1": ("Touch Host Controller 1 (THC1)", "Input device controller", 0x098000),
 }
 
-_DSDT_BRIDGE_RE = re.compile(r"^(RP\d\d|PEG\d|GPP[0-9A-F]|BRG\d|P0P\d|PC\d\d|PCI\d)$")
+_DSDT_BRIDGE_RE = re.compile(r"^(RP\d\d|PEG\d|GPP[0-9A-F]|GP1[78]|BRG\d|P0P\d|PC\d\d|PCI\d)$")
 
 
 def extract_from_acpi_sources(
@@ -1496,7 +1501,8 @@ def generate_pci_cosmetic_dsl(
             repl_name = dev.target_device_name or "COSM"
             pci_adr = _pci_adr_from_device_path(dev.device_path) or 0
             is_sata_repl = repl_name in ("SATA", "SATX") or (dev.class_code >> 8) == 0x0106
-            sata_spoof_name = "pci8086,a182" if (is_sata_repl and dev.vendor_id in (0, PCIVendor.INTEL)) else ""
+            # Only apply Intel AHCI spoof (pci8086,a182) when vendor is confirmed Intel 0x8086
+            sata_spoof_name = "pci8086,a182" if (is_sata_repl and dev.vendor_id == PCIVendor.INTEL) else ""
             lines.extend([
                 f"    // {model}{ven_str} -> Darwin-only Replacement ({oem_leaf} -> {repl_name})",
                 f"    Scope ({dev.acpi_path})",
