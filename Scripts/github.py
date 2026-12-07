@@ -47,9 +47,12 @@ class Github:
 
         if not response:
             raise ValueError(
-                "Failed to fetch release information from GitHub.")
+                "Failed to fetch release information from GitHub ({}/{}).".format(owner, repo))
 
         tag_name = self._extract_tag_name(response)
+        if not tag_name:
+            raise ValueError(
+                "No GitHub releases found for {}/{}.".format(owner, repo))
         body = self._extract_body_content(response)
 
         release_tag_url = "https://github.com/{}/{}/releases/expanded_assets/{}".format(
@@ -58,7 +61,7 @@ class Github:
 
         if not response:
             raise ValueError(
-                "Failed to fetch expanded assets information from GitHub.")
+                "Failed to fetch expanded assets information from GitHub ({}/{} @ {}).".format(owner, repo, tag_name))
 
         assets = self._extract_assets(response)
 
@@ -106,7 +109,14 @@ class Github:
                     download_link = line.split("href=\"", 1)[
                         1].split("\"", 1)[0]
 
-                    if "sha256" in download_link.lower() or "tools" in download_link.lower() or not ("tlwm" in download_link or ("tlwm" not in download_link and "RESEARCH" not in download_link.upper() and "DEBUG" not in download_link.upper())):
+                    dl_low = download_link.lower()
+                    if (
+                        "sha256" in dl_low
+                        or "tools" in dl_low
+                        or "dsym" in dl_low
+                        or dl_low.endswith((".sig", ".bsig", ".dmg", ".sha256", ".txt"))
+                        or not ("tlwm" in download_link or ("tlwm" not in download_link and "RESEARCH" not in download_link.upper() and "DEBUG" not in download_link.upper()))
+                    ):
                         in_li_block = False
                         continue
 

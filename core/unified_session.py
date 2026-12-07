@@ -260,12 +260,22 @@ class UnifiedSession:
             return self.export_hardware_report_macos()
         raise xhub.UserError("Auto-scan from live system is currently supported on Windows and macOS.")
 
+    def _is_local_sysreport(self) -> bool:
+        """True only when active Report.json lives inside local SysReport/ (or no external report is loaded)."""
+        if not self.hardware_report_path:
+            return True
+        try:
+            return Path(self.hardware_report_path).resolve().parent == self.sysreport_dir.resolve()
+        except OSError:
+            return False
+
     def get_extracted_acpi_dir(self) -> Optional[str]:
-        """Return extracted hardware ACPI folder (next to Report.json or SysReport/ACPI) if present."""
+        """Return extracted hardware ACPI folder (next to active Report.json; fallback to SysReport/ACPI only for local reports)."""
         candidates: List[Path] = []
         if self.hardware_report_path:
             candidates.append(Path(self.hardware_report_path).parent / "ACPI")
-        candidates.append(self.sysreport_dir / "ACPI")
+        if self._is_local_sysreport():
+            candidates.append(self.sysreport_dir / "ACPI")
         seen: Set[str] = set()
         for cand in candidates:
             key = str(cand).lower()
@@ -284,11 +294,28 @@ class UnifiedSession:
 
         self.hardware_report_path = norm_path
         self.org_hardware_report = data
-        self.ac.dsdt = None
-        self.ac.acpi.acpi_tables = None
+        self.hardware_report = None
+        self.customized_hardware = None
+        self.disabled_devices = {}
         self.manual_xhci_unsupported = False
 
-        # Auto-detect companion ACPI folder next to Report.json or extracted SysReport/ACPI
+        # Reset previous machine's OpCore / ACPI / XHUB / PCI / Brightness state cleanly
+        self.ac = acpi_guru.ACPIGuru()
+        self.c = compatibility_checker.CompatibilityChecker()
+        self.h = hardware_customizer.HardwareCustomizer()
+        self.s = smbios.SMBIOS()
+        self.xhub_acpi_label = ""
+        self.xhub_acpi_paths = []
+        self.xhub_sources = []
+        self._loaded_acpi_dsl_cache = []
+        self.xhub_all_controllers = []
+        self.dsdt_analysis = None
+        self.dsdt_hardware_summary = None
+        self.pci_cosmetic_devices = []
+        self.xhub_live_usb_scan = {}
+        self.bkey_scan_info = brightness_keys.scan_dsdt_brightness_paths(())
+
+        # Auto-detect companion ACPI folder next to Report.json; only fall back to local SysReport/ACPI for local reports
         candidate_acpi = None
         if acpi_dir and Path(acpi_dir).exists():
             candidate_acpi = Path(acpi_dir)
@@ -296,7 +323,7 @@ class UnifiedSession:
             sibling = Path(norm_path).parent / "ACPI"
             if sibling.is_dir():
                 candidate_acpi = sibling
-            elif (self.sysreport_dir / "ACPI").is_dir():
+            elif self._is_local_sysreport() and (self.sysreport_dir / "ACPI").is_dir():
                 candidate_acpi = self.sysreport_dir / "ACPI"
 
         if candidate_acpi:
@@ -326,8 +353,6 @@ class UnifiedSession:
         if self.xhub_all_controllers:
             xhub.correlate_controllers(self.xhub_all_controllers, hardware_report=self.hardware_report)
             self.set_xhub_controllers(self.xhub_all_controllers)
-        if not self.xhub_live_usb_scan.get("live_os_scanned"):
-            self.xhub_live_usb_scan = {}
         if self.xhub_sources:
             self.dsdt_analysis = analyze_dsdt_sources(
                 self.xhub_sources,
@@ -1074,7 +1099,7 @@ class UnifiedSession:
             only_unsupported=self.pci_cosmetic_only_unsupported,
         )
         win_devs: List[pci_cosmetic.PCICosmeticDevice] = []
-        if os.name == "nt":
+        if os.name == "nt" and self._is_local_sysreport():
             try:
                 supported_acpi: set = set()
                 if isinstance(self.customized_hardware, dict):

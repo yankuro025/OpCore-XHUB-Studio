@@ -74,7 +74,7 @@ class gatheringFiles:
                 latest_products[name] = product.copy()
 
         for kext in kexts:
-            if not kext.checked:
+            if not kext.checked or kext.name in ("NullMothNVIDIA",):
                 continue
 
             if kext.download_info:
@@ -95,7 +95,20 @@ class gatheringFiles:
                         "sha256": dortania_builds_data[name]["versions"][0]["hashes"]["release"]["sha256"]
                     })
                 else:
-                    latest_release = self.github.get_latest_release(kext.github_repo.get("owner"), kext.github_repo.get("repo")) or {}
+                    try:
+                        latest_release = self.github.get_latest_release(kext.github_repo.get("owner"), kext.github_repo.get("repo")) or {}
+                    except ValueError as err:
+                        cached_bundle = os.path.join(self.ock_files_dir, kext.name, kext.name + ".kext")
+                        if os.path.isdir(cached_bundle):
+                            add_product_info({"product_name": kext.name, "cached_local": True})
+                            continue
+                        if kext.name == "NootRX":
+                            raise ValueError(
+                                "NootRX tidak tersedia di GitHub Releases (ChefKissInc pindah ke https://git.chefkiss.dev/AppleHax/NootRX). "
+                                "Download manual NootRX.kext lewat browser lalu letakkan di '{}' (atau pakai WhateverGreen untuk RX 6600 XT / Navi 21-23)."
+                                .format(cached_bundle)
+                            ) from err
+                        raise
                     add_product_info(latest_release.get("assets"))
 
         add_product_info({
@@ -187,7 +200,7 @@ class gatheringFiles:
         seen_products = set()
 
         for product in kexts + [{"Name": "OpenCorePkg"}]:
-            if not isinstance(product, dict) and not product.checked:
+            if not isinstance(product, dict) and (not product.checked or product.name in ("NullMothNVIDIA",)):
                 continue
 
             product_name = product.name if not isinstance(product, dict) else product.get("Name")
@@ -206,6 +219,9 @@ class gatheringFiles:
                 product_name += macos_version[:2]
             elif product_name == "AirportRTW89":
                 bundle_name = "AirPort_RTW89"
+            elif product_name == "NullArc":
+                product_name = "PhxBringup"
+                bundle_name = "PhxBringup"
             elif product_name == "AMFIPass" and any(kext.checked and kext.name == "WhateverXe" for kext in kexts):
                 product_name = "AMFIPass-b00t0x"
             elif product_name.startswith("Ath3kBT"):
@@ -225,6 +241,10 @@ class gatheringFiles:
 
             if not isinstance(product, dict):
                 product.source_path = os.path.join(self.ock_files_dir, product_name, bundle_name + ".kext")
+
+            if product_info.get("cached_local"):
+                print(f"\nUsing local cached {product_name} from {product.source_path}.")
+                continue
 
             product_id = product_info.get("id")
             product_download_url = product_info.get("url")

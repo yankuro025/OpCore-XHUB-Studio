@@ -118,10 +118,6 @@ kexts = [
             "owner": "ChefKissInc",
             "repo": "NootRX"
         },
-        download_info={
-            "id": int("".join(random.choices('0123456789', k=9))),
-            "url": "https://nightly.link/ChefKissInc/NootRX/workflows/main/master/Artifacts.zip"
-        }
     ),
     KextInfo(
         name="NootedRed",
@@ -503,8 +499,8 @@ kexts = [
         description="Uploads firmware to enable Realtek Bluetooth support",
         category="Bluetooth",
         github_repo={
-            "owner": "thegwchr",
-            "repo": "RealtekBluetoothFirmware"
+            "owner": "Yangcheng811",
+            "repo": "RealtekBluetoothFirmware-RTL8821C"
         }
     ),
     KextInfo(

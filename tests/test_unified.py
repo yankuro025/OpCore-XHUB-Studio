@@ -1371,6 +1371,149 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
             self.assertIn("=== Choosing Codec Layout ID ===", out)
             self.assertIn("=== Customize SMBIOS Model ===", out)
 
+    def test_fixed_kext_downloads_and_asset_filtering(self):
+        from Scripts.datasets import kext_data
+        from Scripts import gathering_files, github
+
+        # 1. RealtekBluetoothFirmware switched off 404 thegwchr -> live Yangcheng811
+        rt_bt = next(k for k in kext_data.kexts if k.name == "RealtekBluetoothFirmware")
+        self.assertEqual(
+            rt_bt.github_repo,
+            {"owner": "Yangcheng811", "repo": "RealtekBluetoothFirmware-RTL8821C"},
+        )
+
+        # 2. NootRX no longer pins dead nightly.link URL
+        nootrx = next(k for k in kext_data.kexts if k.name == "NootRX")
+        self.assertFalse(nootrx.download_info)
+
+        # 3. _extract_assets ignores .dmg / .sig / .bsig / -dSYM.zip clutter
+        gh = github.Github()
+        sample_html = """
+        <li>
+          <a href="/zhen-zen/YogaSMC/releases/download/1.5/YogaSMC-App-Release.dmg">dmg</a>
+          <relative-time datetime="2025-01-01T00:00:00Z"></relative-time>
+        </li>
+        <li>
+          <a href="/zhen-zen/YogaSMC/releases/download/1.5/YogaSMC-Release-dSYM.zip">dsym</a>
+          <relative-time datetime="2025-01-01T00:00:00Z"></relative-time>
+        </li>
+        <li>
+          <a href="/zhen-zen/YogaSMC/releases/download/1.5/YogaSMC-Release.zip">zip</a>
+          <relative-time datetime="2025-01-01T00:00:00Z"></relative-time>
+        </li>
+        """
+        assets = gh._extract_assets(sample_html)
+        self.assertEqual(len(assets), 1)
+        self.assertTrue(assets[0]["url"].endswith("/YogaSMC-Release.zip"))
+
+        # 4. NullMothNVIDIA skipped from EFI kext download; cached NootRX works without GitHub release
+        gf = gathering_files.gatheringFiles()
+        orig_fetch = gf.fetcher.fetch_and_parse_content
+        orig_gh = gf.github.get_latest_release
+        orig_ock = gf.ock_files_dir
+        nullmoth = next(k for k in kext_data.kexts if k.name == "NullMothNVIDIA")
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                gf.ock_files_dir = tmp
+                cached_nootrx = Path(tmp) / "NootRX" / "NootRX.kext"
+                cached_nootrx.mkdir(parents=True)
+                gf.fetcher.fetch_and_parse_content = lambda url, ct=None: {"OpenCorePkg": {"versions": [{"release": {"id": 1}, "links": {"release": "https://example.com/oc.zip"}, "hashes": {"release": {"sha256": "abc"}}}]}}
+                gf.github.get_latest_release = lambda owner, repo: (_ for _ in ()).throw(ValueError(f"No GitHub releases found for {owner}/{repo}."))
+
+                nullmoth.checked = True
+                nootrx.checked = True
+                info = gf.fetch_latest_products_info([nullmoth, nootrx])
+                self.assertNotIn("NullMothNVIDIA", info)
+                self.assertTrue(info["NootRX"].get("cached_local"))
+
+                # Without cached NootRX, raises clear ChefKiss URL error
+                cached_nootrx.rmdir()
+                with self.assertRaises(ValueError) as ctx:
+                    gf.fetch_latest_products_info([nootrx])
+                self.assertIn("git.chefkiss.dev/AppleHax/NootRX", str(ctx.exception))
+        finally:
+            nullmoth.checked = False
+            nootrx.checked = False
+            gf.ock_files_dir = orig_ock
+            gf.fetcher.fetch_and_parse_content = orig_fetch
+            gf.github.get_latest_release = orig_gh
+
+    def test_external_report_json_does_not_leak_local_sysreport_or_pci(self):
+        from core import pci_cosmetic
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local_acpi = root / "SysReport" / "ACPI"
+            local_acpi.mkdir(parents=True)
+            (local_acpi / "DSDT.dsl").write_text(SAMPLE_DSDT, encoding="utf-8")
+            local_report = root / "SysReport" / "Report.json"
+            local_report.write_text(json.dumps({
+                "Motherboard": {"Name": "OWN-LOCAL-BOARD", "Chipset": "Z790", "Platform": "Desktop"},
+                "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+                "CPU": {"Processor Name": "Intel Core i9-14900K", "Manufacturer": "Intel", "Codename": "Raptor Lake", "Core Count": "24", "CPU Count": "1", "SIMD Features": "SSE4.2"},
+                "GPU": {"Local GPU": {"Manufacturer": "AMD", "Device Type": "Discrete GPU", "Device ID": "1002-73FF", "Codename": "Navi 23"}},
+                "Network": {},
+                "Input": {},
+                "Storage Controllers": {},
+                "USB Controllers": {"Local USB": {"ACPI Path": "\\_SB.PC00.XHC", "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)", "Device ID": "8086-7AE0", "Bus Type": "PCI"}},
+            }), encoding="utf-8")
+
+            other_dir = root / "FriendPC"
+            other_dir.mkdir(parents=True)
+            other_report = other_dir / "Report.json"
+            other_report.write_text(json.dumps({
+                "Motherboard": {"Name": "FRIEND-LAPTOP-BOARD", "Chipset": "HM570", "Platform": "Laptop"},
+                "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+                "CPU": {"Processor Name": "Intel Core i7-11800H", "Manufacturer": "Intel", "Codename": "Tiger Lake", "Core Count": "8", "CPU Count": "1", "SIMD Features": "SSE4.2"},
+                "GPU": {"Intel UHD Graphics": {"Manufacturer": "Intel", "Device Type": "Integrated GPU", "Device ID": "8086-9A60", "Codename": "Tiger Lake", "PCI Path": "PciRoot(0x0)/Pci(0x2,0x0)"}},
+                "Network": {},
+                "Input": {},
+                "Storage Controllers": {},
+                "USB Controllers": {"Friend USB": {"ACPI Path": "\\_SB.PC00.XHCI", "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)", "Device ID": "8086-43ED", "Bus Type": "PCI"}},
+            }), encoding="utf-8")
+
+            session = UnifiedSession(root_dir=root)
+            orig_win_scan = pci_cosmetic.scan_windows_pci_devices
+            pci_cosmetic.scan_windows_pci_devices = lambda *a, **kw: [
+                pci_cosmetic.PCICosmeticDevice(
+                    name="LOCAL-WINDOWS-ONLY-NIC",
+                    device_path="PciRoot(0x0)/Pci(0x1C,0x0)/Pci(0x0,0x0)",
+                    slot_name="Built-In",
+                    device_type="Ethernet Controller",
+                    model="Local Realtek NIC",
+                    vendor_id="10EC",
+                    device_id="8125",
+                    source="Windows PnP",
+                )
+            ]
+            try:
+                # 1. Load local SysReport first (populates local DSDT, XHUB, Windows PCI, and simulated live USB)
+                session.load_hardware_report(str(local_report))
+                session.xhub_live_usb_scan = {
+                    "live_os_scanned": True,
+                    "sources": ["Windows PnP"],
+                    "controllers": [{"name": "Local Host Ctrl"}],
+                    "devices": [{"name": "Local Flashdisk"}],
+                }
+                self.assertGreaterEqual(len(session.xhub_all_controllers), 1)
+
+                # 2. Now load another device's Report.json (without its own ACPI folder)
+                res = session.load_hardware_report(str(other_report))
+                st = res["state"]
+                self.assertEqual(st["motherboard"]["Name"], "FRIEND-LAPTOP-BOARD")
+                self.assertEqual(st["cpu"]["Processor Name"], "Intel Core i7-11800H")
+                self.assertIsNone(res["acpi_auto_loaded"])
+                self.assertFalse(st["acpi_loaded"])
+                self.assertEqual(st["xhub"]["controllers"], [])
+                self.assertEqual(st["xhub"]["extracted_acpi_dir"], "")
+                self.assertFalse(st["xhub"]["live_usb"]["live_os_scanned"])
+                self.assertNotIn(
+                    "LOCAL-WINDOWS-ONLY-NIC",
+                    [d["name"] for d in st["pci_cosmetic"]["devices"]],
+                )
+            finally:
+                pci_cosmetic.scan_windows_pci_devices = orig_win_scan
+
 
 if __name__ == "__main__":
     unittest.main()

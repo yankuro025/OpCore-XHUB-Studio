@@ -95,7 +95,7 @@ function renderHardware() {
   }
   const hwAcpiInput = document.getElementById("input-hw-acpi-path");
   const activeAcpiPath = (st.xhub?.acpi_paths && st.xhub.acpi_paths[0]) || "";
-  if (hwAcpiInput && activeAcpiPath && document.activeElement !== hwAcpiInput) {
+  if (hwAcpiInput && document.activeElement !== hwAcpiInput) {
     hwAcpiInput.value = activeAcpiPath;
   }
   const hwAcpiStatus = document.getElementById("hw-acpi-status");
@@ -413,7 +413,7 @@ function renderXhub() {
   renderLiveUsbDevices(xs.live_usb);
   const acpiInput = document.getElementById("input-xhub-acpi");
   const activeOrExtracted = (xs.acpi_paths && xs.acpi_paths[0]) || xs.extracted_acpi_dir || "";
-  if (acpiInput && !acpiInput.value.trim() && activeOrExtracted) {
+  if (acpiInput && document.activeElement !== acpiInput) {
     acpiInput.value = activeOrExtracted;
   }
   document.getElementById("xhub-status-text").textContent = xs.acpi_label
