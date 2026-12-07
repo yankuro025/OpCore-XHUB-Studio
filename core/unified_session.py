@@ -101,6 +101,7 @@ class UnifiedSession:
         self.xhub_darwin_check: str = "osi"  # "osi" or "osdw"
         self.xhub_emit_disabled: bool = False
         self.xhub_include_in_build: bool = True
+        self.xhub_live_usb_scan: Dict[str, Any] = {}
 
         # Single-SSDT unified output settings (ENFORCED by default per user requirement)
         self.unified_ssdt_name: str = "SSDT-UNIFIED"
@@ -319,6 +320,8 @@ class UnifiedSession:
         if self.xhub_all_controllers:
             xhub.correlate_controllers(self.xhub_all_controllers, hardware_report=self.hardware_report)
             self.set_xhub_controllers(self.xhub_all_controllers)
+        if not self.xhub_live_usb_scan.get("live_os_scanned"):
+            self.xhub_live_usb_scan = {}
         if self.xhub_sources:
             self.dsdt_analysis = analyze_dsdt_sources(
                 self.xhub_sources,
@@ -601,7 +604,12 @@ class UnifiedSession:
         if want:
             self.k.check_kext(index, self.macos_version or "24.99.99", force_load=force_load)
             rule_changes = self.enforce_smart_kext_rules(recently_enabled=kext.name)
-            warning = check_kext_relevance(kext.name, self.dsdt_analysis, xhub_active=self.xhub_include_in_build)
+            warning = check_kext_relevance(
+                kext.name,
+                self.dsdt_analysis,
+                xhub_active=self.xhub_include_in_build,
+                hardware_report=self.customized_hardware or self.hardware_report,
+            )
             if warning:
                 self.log(f"WARNING [Kext {kext.name}]: {warning}")
         else:
@@ -934,6 +942,21 @@ class UnifiedSession:
         xhub.write_ports_json(target, self.xhub_controllers)
         self.log(f"Saved ports.json -> {target} (aman tidak terhapus saat Build EFI)")
         return str(target)
+
+    def scan_xhub_live_usb(self, live_os: bool = True) -> Dict[str, Any]:
+        scan = xhub.scan_live_usb_devices(
+            hardware_report=self.hardware_report,
+            live_os=live_os,
+        )
+        self.xhub_live_usb_scan = scan
+        if self.xhub_all_controllers:
+            xhub.correlate_controllers(self.xhub_all_controllers, hardware_report=self.hardware_report)
+            self.set_xhub_controllers(self.xhub_all_controllers)
+        self.log(
+            f"XHUB Active USB scan: {len(scan.get('controllers') or [])} controller(s), "
+            f"{len(scan.get('devices') or [])} USB device(s) detected."
+        )
+        return self.get_xhub_state()
 
     def generate_and_install_xhub_standalone(
         self,
@@ -1873,6 +1896,9 @@ class UnifiedSession:
     def get_xhub_state(self) -> Dict[str, Any]:
         live_cnt = sum(1 for c in self.xhub_all_controllers if c.get("is_live"))
         ghost_cnt = len(self.xhub_all_controllers) - live_cnt
+        live_usb = self.xhub_live_usb_scan
+        if not live_usb and self.hardware_report:
+            live_usb = xhub.scan_live_usb_devices(hardware_report=self.hardware_report, live_os=False)
         return {
             "acpi_label": self.xhub_acpi_label,
             "acpi_paths": list(self.xhub_acpi_paths),
@@ -1886,6 +1912,14 @@ class UnifiedSession:
             "iasl_path": self.iasl.get() or "",
             "port_types": list(xhub.PORT_TYPES.keys()),
             "controllers": self.xhub_controllers,
+            "live_usb": live_usb or {
+                "platform": sys.platform,
+                "live_os_scanned": False,
+                "sources": [],
+                "scanned_at": "",
+                "controllers": [],
+                "devices": [],
+            },
         }
 
     def get_available_macos_versions(self) -> List[Dict[str, Any]]:
@@ -1951,7 +1985,12 @@ class UnifiedSession:
                     or (eff_plat == "Laptop" and k.name in self.DESKTOP_ONLY_KEXTS)
                 ),
                 "dsdt_warning": (
-                    check_kext_relevance(k.name, self.dsdt_analysis, xhub_active=self.xhub_include_in_build)
+                    check_kext_relevance(
+                        k.name,
+                        self.dsdt_analysis,
+                        xhub_active=self.xhub_include_in_build,
+                        hardware_report=self.customized_hardware or self.hardware_report,
+                    )
                     if k.checked else None
                 ),
             }

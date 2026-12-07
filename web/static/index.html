@@ -287,6 +287,7 @@
           </div>
           <div class="header-actions">
             <button class="btn btn-secondary" id="btn-browse-acpi">Load ACPI Folder</button>
+            <button class="btn btn-secondary" id="btn-scan-live-usb">Scan Active USB</button>
             <button class="btn btn-primary" id="btn-load-saved-ports">Load Saved ports.json</button>
             <button class="btn btn-secondary" id="btn-import-portmap">Import ports.json / USBMap</button>
             <button class="btn btn-secondary" id="btn-save-ports-json">Save ports.json</button>
@@ -312,6 +313,24 @@
                 <option value="osdw">Check: OSDW ()</option>
               </select>
             </div>
+          </div>
+          <div class="alert alert-warn xhub-manual-notice" id="xhub-manual-notice">
+            <strong>Cek Manual Perangkat USB (Wajib Verifikasi Fisik):</strong>
+            Tabel ACPI (<code>DSDT</code>/<code>SSDT</code>) hanya membaca deklarasi firmware OEM, bukan perangkat fisik yang terpasang.
+            Klik <strong>Scan Active USB</strong> untuk melihat controller aktif (<code>ACTIVE</code> vs <code>OFFLINE / GHOST</code>) dan perangkat USB yang sedang terhubung, lalu uji colok manual flashdisk <strong>USB 2.0</strong> (<code>HSxx</code>) &amp; <strong>USB 3.0</strong> (<code>SSxx</code>) ke tiap port fisik, set Bluetooth/Webcam/RGB internal ke <code>internal</code> (<code>0xFF</code>), atur port Type-C, dan pastikan &le; 15 port dicentang per controller.
+          </div>
+        </div>
+
+        <div class="card" id="xhub-live-devices-card">
+          <div class="card-toolbar">
+            <div>
+              <h3>Active USB Controllers &amp; Connected Devices</h3>
+              <span id="xhub-live-usb-meta" class="muted small">Klik "Scan Active USB" untuk memindai perangkat USB aktif dari OS saat ini (Windows PnP / macOS IORegistry) + Report.json.</span>
+            </div>
+            <button class="btn btn-sm btn-primary" id="btn-refresh-live-usb">Scan Active USB</button>
+          </div>
+          <div id="xhub-live-devices-body" class="xhub-live-grid">
+            <p class="muted small">Belum ada hasil scan OS langsung. Memuat dari Hardware Report jika tersedia.</p>
           </div>
         </div>
 

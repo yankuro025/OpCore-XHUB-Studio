@@ -1148,6 +1148,118 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_smcradeonsensors_download_resolution_and_fallback(self):
+        from Scripts.datasets import kext_data
+        from Scripts import gathering_files
+
+        smc = next(k for k in kext_data.kexts if k.name == "SMCRadeonSensors")
+        self.assertFalse(smc.download_info, "SMCRadeonSensors must not pin a dead nightly.link URL")
+        self.assertEqual(smc.github_repo, {"owner": "ChefKissInc", "repo": "SMCRadeonSensors"})
+
+        gf = gathering_files.gatheringFiles()
+        orig_fetch = gf.fetcher.fetch_and_parse_content
+        orig_gh = gf.github.get_latest_release
+        try:
+            gf.fetcher.fetch_and_parse_content = lambda url, ct=None: {"OpenCorePkg": {"versions": [{"release": {"id": 1}, "links": {"release": "https://example.com/oc.zip"}, "hashes": {"release": {"sha256": "abc"}}}]}}
+            gf.github.get_latest_release = lambda owner, repo: {
+                "assets": [{
+                    "product_name": "SMCRadeonSensors",
+                    "id": 216480411,
+                    "url": "https://github.com/ChefKissInc/SMCRadeonSensors/releases/download/2.4.0/SMCRadeonSensors-2.4.0-RELEASE.zip",
+                    "sha256": "9a6fd44185b2f51f0c91981c28dd4372a53fef64164dd1e4790c42cf39a97da0",
+                }]
+            }
+            smc.checked = True
+            info = gf.fetch_latest_products_info([smc])
+            self.assertIn("SMCRadeonSensors", info)
+            self.assertEqual(
+                info["SMCRadeonSensors"]["url"],
+                "https://github.com/ChefKissInc/SMCRadeonSensors/releases/download/2.4.0/SMCRadeonSensors-2.4.0-RELEASE.zip",
+            )
+        finally:
+            smc.checked = False
+            gf.fetcher.fetch_and_parse_content = orig_fetch
+            gf.github.get_latest_release = orig_gh
+
+    def test_xhub_live_usb_scan_and_manual_notice_ui(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = UnifiedSession(root_dir=Path(tmp))
+            session.hardware_report = {
+                "USB Controllers": {
+                    "AMD USB 3.10 eXtensible Host Controller": {
+                        "ACPI Path": "\\_SB.PCI0.GP17.XHC0",
+                        "PCI Path": "PciRoot(0x0)/Pci(0x8,0x1)/Pci(0x0,0x3)",
+                        "Device ID": "1022-1639",
+                    }
+                },
+                "Bluetooth": {
+                    "Intel Wireless Bluetooth": {
+                        "Bus Type": "USB",
+                        "Device ID": "USB\\VID_8087&PID_0029",
+                    }
+                },
+            }
+
+            st = session.scan_xhub_live_usb(live_os=False)
+            live_usb = st["live_usb"]
+            self.assertEqual(len(live_usb["controllers"]), 1)
+            self.assertEqual(live_usb["controllers"][0]["acpi_path"], "\\_SB.PCI0.GP17.XHC0")
+            self.assertEqual(len(live_usb["devices"]), 1)
+            self.assertTrue(live_usb["devices"][0]["is_bluetooth"])
+            self.assertEqual(live_usb["devices"][0]["vid_pid"], "8087:0029")
+
+            httpd = start_desktop_server(session, port=0, open_window=False)
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    html = r.read().decode("utf-8")
+                    self.assertIn('id="xhub-manual-notice"', html)
+                    self.assertIn('id="btn-scan-live-usb"', html)
+                    self.assertIn('id="xhub-live-devices-card"', html)
+
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/xhub/live-usb",
+                    data=json.dumps({"live_os": False}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as r:
+                    resp = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(resp["ok"])
+                    self.assertEqual(len(resp["data"]["live_usb"]["controllers"]), 1)
+                    self.assertEqual(len(resp["data"]["live_usb"]["devices"]), 1)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_smcradeonsensors_dsdt_relevance_with_discrete_rx6600xt(self):
+        from core.dsdt_analyzer import check_kext_relevance
+
+        intel_dsdt_analysis = {
+            "platform": "Desktop",
+            "signals": {"amd_platform": False, "amd_igpu": False},
+        }
+        # Without Report.json: warns specifically that DSDT does not list PCIe dGPU IDs
+        msg_no_report = check_kext_relevance("SMCRadeonSensors", intel_dsdt_analysis, hardware_report=None)
+        self.assertIsNotNone(msg_no_report)
+        self.assertIn("Report.json", msg_no_report)
+
+        # With Report.json containing AMD RX 6600 XT: no false 'Tidak cocok DSDT' warning
+        hw_report = {
+            "GPU": {
+                "AMD Radeon RX 6600 XT": {
+                    "Manufacturer": "AMD",
+                    "Device Type": "Discrete GPU",
+                    "Device ID": "1002-73FF",
+                }
+            }
+        }
+        self.assertIsNone(
+            check_kext_relevance("SMCRadeonSensors", intel_dsdt_analysis, hardware_report=hw_report)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -339,8 +339,76 @@ function renderKexts() {
   });
 }
 
+function renderLiveUsbDevices(liveUsb) {
+  const metaEl = document.getElementById("xhub-live-usb-meta");
+  const bodyEl = document.getElementById("xhub-live-devices-body");
+  if (!metaEl || !bodyEl) return;
+
+  const info = liveUsb || {};
+  const ctrls = info.controllers || [];
+  const devs = info.devices || [];
+  const sources = (info.sources || []).join(", ") || "offline";
+
+  metaEl.textContent = info.scanned_at
+    ? `Sumber: ${sources} (${info.scanned_at}) • ${ctrls.length} controller aktif • ${devs.length} perangkat USB terdeteksi`
+    : `Klik "Scan Active USB" untuk mendeteksi perangkat USB yang sedang aktif dari OS + Report.json.`;
+
+  const ctrlHtml = ctrls.length
+    ? `<ul class="xhub-live-list">${ctrls
+        .map(
+          (c) => `
+          <li class="xhub-live-item">
+            <div class="xhub-live-item-main">
+              <strong>${escapeHtml(c.name || "USB Controller")}</strong>
+              <div class="xhub-live-item-sub">${escapeHtml(c.acpi_path || c.pci_address || c.driver || "-")}</div>
+              ${
+                c.active_ports && c.active_ports.length
+                  ? `<div class="xhub-live-item-sub">Active IOReg ports: ${escapeHtml(c.active_ports.join(", "))}</div>`
+                  : ""
+              }
+            </div>
+            <span class="badge badge-success">${escapeHtml(c.source || "ACTIVE")}</span>
+          </li>`
+        )
+        .join("")}</ul>`
+    : `<p class="muted small">Belum ada controller aktif terdeteksi. Klik <strong>Scan Active USB</strong> atau load <code>Report.json</code>.</p>`;
+
+  const devHtml = devs.length
+    ? `<ul class="xhub-live-list">${devs
+        .map((d) => {
+          const tags = [
+            d.is_bluetooth ? '<span class="badge badge-info">BT → internal (0xFF)</span>' : "",
+            d.is_hub ? '<span class="badge badge-warn">Hub</span>' : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return `
+          <li class="xhub-live-item">
+            <div class="xhub-live-item-main">
+              <strong>${escapeHtml(d.name || "USB Device")}</strong> ${tags}
+              <div class="xhub-live-item-sub">VID:PID ${escapeHtml(d.vid_pid || "-")} • ${escapeHtml(d.port_hint || "-")}</div>
+              ${d.parent ? `<div class="xhub-live-item-sub">Parent: ${escapeHtml(d.parent)}</div>` : ""}
+            </div>
+            <span class="badge">${escapeHtml(d.source || "Live")}</span>
+          </li>`;
+        })
+        .join("")}</ul>`
+    : `<p class="muted small">Belum ada perangkat USB aktif terdeteksi. Klik <strong>Scan Active USB</strong> sambil mencolok device USB.</p>`;
+
+  bodyEl.innerHTML = `
+    <div class="xhub-live-box">
+      <h4>Active USB Controllers (${ctrls.length})</h4>
+      ${ctrlHtml}
+    </div>
+    <div class="xhub-live-box">
+      <h4>Connected / Active USB Devices (${devs.length})</h4>
+      ${devHtml}
+    </div>`;
+}
+
 function renderXhub() {
   const xs = appState.xhub;
+  renderLiveUsbDevices(xs.live_usb);
   const acpiInput = document.getElementById("input-xhub-acpi");
   const activeOrExtracted = (xs.acpi_paths && xs.acpi_paths[0]) || xs.extracted_acpi_dir || "";
   if (acpiInput && !acpiInput.value.trim() && activeOrExtracted) {
@@ -794,6 +862,27 @@ document.getElementById("btn-save-unified-settings").addEventListener("click", a
 });
 
 // XHUB events
+async function runScanLiveUsb() {
+  try {
+    showToast("Memindai controller & perangkat USB aktif...");
+    const res = await api("/api/xhub/live-usb", "POST", { live_os: true });
+    if (res.data) {
+      appState.xhub = res.data;
+      renderXhub();
+      const lu = res.data.live_usb || {};
+      showToast(
+        `Scan USB aktif selesai: ${(lu.controllers || []).length} controller, ${(lu.devices || []).length} perangkat.`
+      );
+    } else {
+      await refreshState();
+    }
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+document.getElementById("btn-scan-live-usb")?.addEventListener("click", runScanLiveUsb);
+document.getElementById("btn-refresh-live-usb")?.addEventListener("click", runScanLiveUsb);
+
 document.getElementById("btn-browse-acpi").addEventListener("click", () => {
   loadAcpiFolderSmart("ACPI tables scanned!");
 });

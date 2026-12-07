@@ -286,6 +286,296 @@ def live_controllers_from_hardware_report(hardware_report: Optional[dict]) -> Li
     return result
 
 
+def _extract_vid_pid(instance_id: str) -> str:
+    m = re.search(r"VID_([0-9A-Fa-f]{4}).*?PID_([0-9A-Fa-f]{4})", instance_id or "", re.I)
+    if m:
+        return f"{m.group(1).upper()}:{m.group(2).upper()}"
+    m_bt = re.search(r"([0-9A-Fa-f]{4})[:&]([0-9A-Fa-f]{4})", instance_id or "")
+    if m_bt:
+        return f"{m_bt.group(1).upper()}:{m_bt.group(2).upper()}"
+    return ""
+
+
+def _scan_windows_usb_devices() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Enumerate active present USB controllers and connected USB devices on Windows via PowerShell."""
+    if os.name != "nt":
+        return [], []
+
+    ps_script = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$usbRaw = @(Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USB\*' -and $_.InstanceId -notlike '*&MI_*' })
+$usbIds = @($usbRaw | ForEach-Object { $_.InstanceId })
+$usbPropMap = @{}
+if ($usbIds.Count -gt 0) {
+  foreach ($prop in (Get-PnpDeviceProperty -InstanceId $usbIds -KeyName 'DEVPKEY_Device_LocationInfo','DEVPKEY_Device_BusReportedDeviceDesc','DEVPKEY_Device_Parent')) {
+    if (-not $usbPropMap.ContainsKey($prop.InstanceId)) { $usbPropMap[$prop.InstanceId] = @{} }
+    $usbPropMap[$prop.InstanceId][$prop.KeyName] = $prop.Data
+  }
+}
+$usbDevs = @($usbRaw | ForEach-Object {
+  $id = $_.InstanceId
+  $pm = $usbPropMap[$id]
+  [PSCustomObject]@{
+    Name = $_.FriendlyName
+    BusDesc = if ($pm) { $pm['DEVPKEY_Device_BusReportedDeviceDesc'] } else { $null }
+    InstanceId = $id
+    Class = $_.Class
+    Status = [string]$_.Status
+    Location = if ($pm) { $pm['DEVPKEY_Device_LocationInfo'] } else { $null }
+    Parent = if ($pm) { $pm['DEVPKEY_Device_Parent'] } else { $null }
+  }
+})
+$ctrlRaw = @(Get-PnpDevice -PresentOnly -Class USB | Where-Object { $_.InstanceId -like 'PCI\*' -or $_.InstanceId -like 'ACPI\*' })
+$ctrlIds = @($ctrlRaw | ForEach-Object { $_.InstanceId })
+$ctrlBiosMap = @{}
+if ($ctrlIds.Count -gt 0) {
+  foreach ($prop in (Get-PnpDeviceProperty -InstanceId $ctrlIds -KeyName 'DEVPKEY_Device_BiosDeviceName')) {
+    $ctrlBiosMap[$prop.InstanceId] = $prop.Data
+  }
+}
+$ctrls = @($ctrlRaw | ForEach-Object {
+  $id = $_.InstanceId
+  [PSCustomObject]@{
+    Name = $_.FriendlyName
+    InstanceId = $id
+    Status = [string]$_.Status
+    Bios = $ctrlBiosMap[$id]
+  }
+})
+[PSCustomObject]@{ Controllers = $ctrls; Devices = $usbDevs } | ConvertTo-Json -Depth 4 -Compress
+"""
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=20,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return [], []
+        payload = json.loads(proc.stdout.strip())
+    except Exception:
+        return [], []
+
+    raw_ctrls = payload.get("Controllers") or []
+    if isinstance(raw_ctrls, dict):
+        raw_ctrls = [raw_ctrls]
+    raw_devs = payload.get("Devices") or []
+    if isinstance(raw_devs, dict):
+        raw_devs = [raw_devs]
+
+    ctrls: List[Dict[str, Any]] = []
+    for c in raw_ctrls:
+        if not isinstance(c, dict):
+            continue
+        ctrls.append({
+            "name": str(c.get("Name") or c.get("InstanceId") or "USB Controller"),
+            "acpi_path": str(c.get("Bios") or ""),
+            "pci_address": str(c.get("InstanceId") or ""),
+            "driver": "Windows PnP",
+            "active_ports": [],
+            "source": "Windows PnP",
+        })
+
+    devices: List[Dict[str, Any]] = []
+    seen_ids: Set[str] = set()
+    for d in raw_devs:
+        if not isinstance(d, dict):
+            continue
+        inst_id = str(d.get("InstanceId") or "")
+        if not inst_id or inst_id in seen_ids:
+            continue
+        # Skip multi-interface child duplicates (&MI_01, &MI_02...) unless no root device exists
+        if re.search(r"&MI_\d+", inst_id, re.I):
+            continue
+        seen_ids.add(inst_id)
+
+        name = str(d.get("BusDesc") or d.get("Name") or inst_id)
+        upper_id = inst_id.upper()
+        is_root = upper_id.startswith("USB\\ROOT_HUB")
+        is_hub = is_root or bool(re.search(r"\bHUB\b", name, re.I))
+        if is_root:
+            continue
+
+        loc = str(d.get("Location") or "")
+        m_port = re.search(r"Port_#(\d+)\.Hub_#(\d+)", loc, re.I)
+        port_hint = f"Port #{int(m_port.group(1))} (Hub #{int(m_port.group(2))})" if m_port else (loc or "-")
+        dev_class = str(d.get("Class") or "")
+        is_bt = "BLUETOOTH" in (name + " " + dev_class).upper()
+
+        devices.append({
+            "name": name,
+            "vid_pid": _extract_vid_pid(inst_id) or "-",
+            "port_hint": port_hint,
+            "location": loc,
+            "parent": str(d.get("ParentBios") or d.get("Parent") or ""),
+            "is_hub": is_hub,
+            "is_bluetooth": is_bt,
+            "source": "Windows PnP",
+        })
+
+    return ctrls, devices
+
+
+def _scan_macos_usb_devices() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Enumerate active USB controllers & attached IOUSBHostDevice entries on macOS via ioreg."""
+    if sys.platform != "darwin":
+        return [], []
+
+    ctrls = [
+        {
+            "name": lc.name,
+            "acpi_path": lc.acpi_path,
+            "pci_address": lc.pci_debug,
+            "driver": lc.driver,
+            "active_ports": list(lc.active_ports),
+            "source": "macOS IORegistry",
+        }
+        for lc in get_live_xhci_controllers()
+    ]
+
+    devices: List[Dict[str, Any]] = []
+    try:
+        res = subprocess.run(
+            ["/usr/sbin/ioreg", "-p", "IOUSB", "-l", "-w", "0"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=15,
+        )
+        if res.returncode == 0 and res.stdout:
+            current: Optional[Dict[str, Any]] = None
+            dev_re = re.compile(r"\+-o\s+([^<]+?)\s*<class\s+(?:IOUSBHostDevice|AppleUSBHostDevice|IOUSBDevice),", re.I)
+            prop_re = re.compile(r'^[|\s]*"([^"]+)"\s*=\s*(.*)$')
+
+            def flush_dev(item: Optional[Dict[str, Any]]) -> None:
+                if not item:
+                    return
+                props = item["props"]
+                name = props.get("USB Product Name", "").strip('"') or item["raw_name"].split("@")[0].strip()
+                if "Root Hub Simulation" in name or "XHCI Root Hub" in name:
+                    return
+                vid = props.get("idVendor", "")
+                pid = props.get("idProduct", "")
+                try:
+                    vid_pid = f"{int(vid, 0):04X}:{int(pid, 0):04X}" if vid and pid else "-"
+                except ValueError:
+                    vid_pid = "-"
+                port_num = props.get("PortNum", "")
+                speed = props.get("Device Speed", "")
+                speed_map = {"0": "USB 1.0", "1": "USB 1.1", "2": "USB 2.0", "3": "USB 3.0", "4": "USB 3.1+"}
+                spd_txt = speed_map.get(speed, "")
+                port_hint = f"Port #{port_num}" if port_num else "-"
+                if spd_txt:
+                    port_hint = f"{port_hint} ({spd_txt})"
+                devices.append({
+                    "name": name,
+                    "vid_pid": vid_pid,
+                    "port_hint": port_hint,
+                    "location": props.get("locationID", ""),
+                    "parent": props.get("USB Address", ""),
+                    "is_hub": "HUB" in name.upper(),
+                    "is_bluetooth": "BLUETOOTH" in name.upper(),
+                    "source": "macOS IORegistry",
+                })
+
+            for line in res.stdout.splitlines():
+                m_dev = dev_re.search(line)
+                if m_dev:
+                    flush_dev(current)
+                    current = {"raw_name": m_dev.group(1).strip(), "props": {}}
+                    continue
+                if current:
+                    m_p = prop_re.match(line)
+                    if m_p:
+                        k, v = m_p.group(1), m_p.group(2).strip()
+                        if k not in current["props"]:
+                            current["props"][k] = v
+            flush_dev(current)
+    except Exception:
+        pass
+
+    return ctrls, devices
+
+
+def scan_live_usb_devices(
+    hardware_report: Optional[dict] = None,
+    live_os: bool = True,
+) -> Dict[str, Any]:
+    """
+    Gather active USB controllers and connected/known USB devices from:
+      - macOS IORegistry (darwin, when live_os=True)
+      - Windows PnP PowerShell (nt, when live_os=True)
+      - OpCore-Simplify Hardware Report (Report.json) offline hints
+    """
+    controllers: List[Dict[str, Any]] = []
+    devices: List[Dict[str, Any]] = []
+    sources_used: List[str] = []
+
+    if live_os:
+        if sys.platform == "darwin":
+            mac_ctrls, mac_devs = _scan_macos_usb_devices()
+            controllers.extend(mac_ctrls)
+            devices.extend(mac_devs)
+            if mac_ctrls or mac_devs:
+                sources_used.append("macOS IORegistry")
+        elif os.name == "nt":
+            win_ctrls, win_devs = _scan_windows_usb_devices()
+            controllers.extend(win_ctrls)
+            devices.extend(win_devs)
+            if win_ctrls or win_devs:
+                sources_used.append("Windows PnP")
+
+    if isinstance(hardware_report, dict):
+        rep_ctrls = live_controllers_from_hardware_report(hardware_report)
+        existing_paths = {c.get("acpi_path") for c in controllers if c.get("acpi_path")}
+        for lc in rep_ctrls:
+            if lc.acpi_path and lc.acpi_path in existing_paths:
+                continue
+            controllers.append({
+                "name": lc.name,
+                "acpi_path": lc.acpi_path,
+                "pci_address": lc.pci_debug,
+                "driver": lc.driver,
+                "active_ports": list(lc.active_ports),
+                "source": "Report.json",
+            })
+        if rep_ctrls and "Report.json" not in sources_used:
+            sources_used.append("Report.json")
+
+        bt_map = hardware_report.get("Bluetooth") or {}
+        if isinstance(bt_map, dict):
+            existing_bt = {d.get("vid_pid") for d in devices if d.get("vid_pid") and d.get("vid_pid") != "-"}
+            for bt_name, props in bt_map.items():
+                if not isinstance(props, dict):
+                    continue
+                if str(props.get("Bus Type", "")).upper() not in ("USB", ""):
+                    continue
+                vid_pid = _extract_vid_pid(str(props.get("Device ID", ""))) or "-"
+                if vid_pid != "-" and vid_pid in existing_bt:
+                    continue
+                devices.append({
+                    "name": f"{bt_name} (Internal Bluetooth)",
+                    "vid_pid": vid_pid,
+                    "port_hint": "Internal -> 0xFF",
+                    "location": "Report.json Bluetooth",
+                    "parent": "USB (Internal Header)",
+                    "is_hub": False,
+                    "is_bluetooth": True,
+                    "source": "Report.json",
+                })
+
+    return {
+        "platform": sys.platform,
+        "live_os_scanned": bool(live_os),
+        "sources": sources_used,
+        "scanned_at": time.strftime("%H:%M:%S"),
+        "controllers": controllers,
+        "devices": devices,
+    }
+
+
 def is_controller_live(c: dict, live_controllers: List[LiveController]) -> Tuple[bool, Optional[LiveController]]:
     c_path_tokens = normalize_path_tokens(c["path"])
     c_adr_int = to_int(c["ctrl_adr"]) if c.get("ctrl_adr") is not None else None

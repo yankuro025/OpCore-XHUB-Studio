@@ -606,6 +606,7 @@ def check_kext_relevance(
     kext_name: str,
     dsdt_analysis: Dict[str, Any] | None,
     xhub_active: bool = True,
+    hardware_report: Dict[str, Any] | None = None,
 ) -> str | None:
     """
     Return a human-readable warning string if enabling `kext_name` has no
@@ -616,6 +617,19 @@ def check_kext_relevance(
     sig = dsdt_analysis.get("signals", {})
     is_laptop = dsdt_analysis.get("platform") == "Laptop"
     is_amd = bool(sig.get("amd_platform"))
+
+    has_amd_gpu_in_report = False
+    if isinstance(hardware_report, dict):
+        gpus = hardware_report.get("GPU") or {}
+        if isinstance(gpus, dict):
+            for gname, gprops in gpus.items():
+                if not isinstance(gprops, dict):
+                    continue
+                mfg = str(gprops.get("Manufacturer", "")).upper()
+                dev_id = str(gprops.get("Device ID", "")).upper()
+                if "AMD" in mfg or "ATI" in mfg or "RADEON" in str(gname).upper() or dev_id.startswith("1002"):
+                    has_amd_gpu_in_report = True
+                    break
 
     if kext_name in ("USBToolBox", "UTBDefault") and xhub_active:
         return f"XHUB Kext-less USB Mapping sedang aktif — '{kext_name}' tidak diperlukan dan berisiko bentrok."
@@ -647,7 +661,14 @@ def check_kext_relevance(
         "AmdTscSync": (is_amd, "DSDT bukan platform AMD — AmdTscSync khusus CPU AMD."),
         "GenericUSBXHCI": (is_amd, "DSDT bukan platform AMD APU — GenericUSBXHCI khusus masalah USB Ryzen APU."),
         "NootedRed": (is_amd, "DSDT bukan platform AMD APU — NootedRed khusus iGPU AMD Ryzen Vega."),
-        "SMCRadeonSensors": (is_amd or sig.get("amd_igpu"), "SMCRadeonSensors khusus GPU/APU AMD Radeon."),
+        "SMCRadeonSensors": (
+            is_amd or sig.get("amd_igpu") or has_amd_gpu_in_report,
+            (
+                "SMCRadeonSensors khusus GPU/APU AMD Radeon."
+                if isinstance(hardware_report, dict) and hardware_report.get("GPU")
+                else "DSDT tidak mencantumkan PCI ID dGPU (seperti RX 6600 XT) — muat Report.json untuk verifikasi GPU AMD."
+            ),
+        ),
         "AppleALC": (sig.get("hdef"), "Tidak ditemukan device HD Audio (HDEF/HDAS/AZAL) di DSDT."),
         "SimpleHDA": (sig.get("hdef"), "Tidak ditemukan device HD Audio (HDEF/HDAS/AZAL) di DSDT."),
         "NVMeFix": (sig.get("nvme"), "Tidak ditemukan device NVMe/PCIe storage eksplisit di DSDT."),

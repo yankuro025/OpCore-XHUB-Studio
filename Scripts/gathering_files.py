@@ -258,7 +258,26 @@ class gatheringFiles:
             saved = False
             try:
                 zip_path = os.path.join(working_dir, "download.zip")
-                if not self.fetcher.download_and_save_file(product_download_url, zip_path, sha256_hash):
+                downloaded = self.fetcher.download_and_save_file(product_download_url, zip_path, sha256_hash)
+                if not downloaded and not isinstance(product, dict) and getattr(product, "github_repo", None):
+                    try:
+                        rel = self.github.get_latest_release(
+                            product.github_repo.get("owner"),
+                            product.github_repo.get("repo"),
+                        ) or {}
+                        for asset in rel.get("assets") or []:
+                            if asset.get("product_name") in (product_name, product.name, product.github_repo.get("repo")) and asset.get("url"):
+                                fallback_url = asset["url"]
+                                fallback_sha = asset.get("sha256")
+                                if self.fetcher.download_and_save_file(fallback_url, zip_path, fallback_sha):
+                                    product_download_url = fallback_url
+                                    sha256_hash = fallback_sha
+                                    product_id = asset.get("id", product_id)
+                                    downloaded = True
+                                    break
+                    except Exception:
+                        pass
+                if not downloaded:
                     raise RuntimeError("Could not download {} from {}. The existing cache was kept.".format(product_name, product_download_url))
 
                 extracted_dir = os.path.join(working_dir, "extracted")

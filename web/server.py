@@ -362,6 +362,10 @@ def make_handler(session: UnifiedSession):
                     out = session.save_xhub_ports_json(body.get("path"))
                     self._send_json({"ok": True, "path": out})
 
+                elif path == "/api/xhub/live-usb":
+                    res = session.scan_xhub_live_usb(live_os=bool(body.get("live_os", True)))
+                    self._send_json({"ok": True, "data": res})
+
                 elif path == "/api/xhub/generate":
                     res = session.generate_and_install_xhub_standalone(
                         efi_dir=body.get("efi_dir") or None,
