@@ -317,7 +317,7 @@
           <div class="alert alert-warn xhub-manual-notice" id="xhub-manual-notice">
             <strong>Cek Manual Perangkat USB (Wajib Verifikasi Fisik):</strong>
             Tabel ACPI (<code>DSDT</code>/<code>SSDT</code>) hanya membaca deklarasi firmware OEM, bukan perangkat fisik yang terpasang.
-            Klik <strong>Scan Active USB</strong> untuk melihat controller aktif (<code>ACTIVE</code> vs <code>OFFLINE / GHOST</code>) dan perangkat USB yang sedang terhubung, lalu uji colok manual flashdisk <strong>USB 2.0</strong> (<code>HSxx</code>) &amp; <strong>USB 3.0</strong> (<code>SSxx</code>) ke tiap port fisik, set Bluetooth/Webcam/RGB internal ke <code>internal</code> (<code>0xFF</code>), atur port Type-C, dan pastikan &le; 15 port dicentang per controller.
+            Klik <strong>Scan Active USB</strong> untuk melihat controller aktif (<code>ACTIVE</code> vs <code>OFFLINE / GHOST</code>) dan perangkat USB yang sedang terhubung (otomatis diterapkan ke baris port), lalu uji colok manual flashdisk <strong>USB 2.0</strong> (<code>HSxx</code>) &amp; <strong>USB 3.0</strong> (<code>SSxx</code>) ke tiap port fisik, set Bluetooth/Webcam/RGB internal ke <code>internal</code> (<code>0xFF</code>), atur port Type-C, dan pastikan &le; 15 port dicentang per controller. Patch ACPI <strong><code>USBX</code></strong> aman &amp; disarankan tetap aktif bersama XHUB (biarkan <strong><code>USB Reset</code></strong> nonaktif).
           </div>
         </div>
 

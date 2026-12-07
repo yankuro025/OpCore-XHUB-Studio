@@ -68,11 +68,11 @@ python3 OpCore-XHUB.py --web --port 8765
      - **Dari file DSDT/SSDT**: klik **Browse .aml / .dsl** (bisa pilih 1 atau beberapa file `DSDT + SSDT` sekaligus) atau tempel path ke kolom input lalu tekan `Enter` / klik **Load AML / DSL**.
    - Pilih **Target Hardware Type** (`Auto` / `Desktop` / `Laptop`), **Target macOS Version**, dan **SMBIOS Model** (opsional: klik **Copy SMBIOS from Old config.plist**).
 2. **Tab 2 — ACPI Patches**
-   - Periksa profil kombinasi & patch ACPI yang otomatis tercentang. Atur nama file output tunggal (default: `SSDT-UNIFIED`).
+   - Periksa profil kombinasi & patch ACPI yang otomatis tercentang. Atur nama file output tunggal (default: `SSDT-UNIFIED`). Patch **`USBX`** aman & saling melengkapi dengan **XHUB USB Mapper** (biarkan **`USB Reset`** tetap nonaktif).
 3. **Tab 3 — Kexts**
    - Periksa kext yang otomatis dipilih; aturan anti-konflik akan otomatis menjaga dependensi 1-paket dan mematikan kext yang bentrok.
 4. **Tab 4 — XHUB USB Mapper**
-   - Pilih hingga 15 port aktif per controller USB, atur tipe konektor (`USB 2`, `USB 3`, `Type-C`, `Internal` untuk Bluetooth), lalu klik **Save ports.json** bila ingin disimpan.
+   - Klik **Scan Active USB** untuk langsung menerapkan perangkat aktif ke tabel port controller, lalu verifikasi fisik USB 2.0 (`HSxx`) & USB 3.0 (`SSxx`) hingga maksimal 15 port aktif per controller (`USB 2`, `USB 3`, `Type-C`, `Internal` untuk Bluetooth), dan klik **Save ports.json** bila ingin disimpan.
 5. **Tab 5 — PCI Cosmetic SSDT** *(opsional)*
    - Klik **Load DSDT (.aml / .dsl)**, **Scan Mac PCI** / **Scan Windows PCI**, atau **Load from Report.json** → **Preview SSDT** → aktifkan *Include in EFI Build* atau *Export SSDT-PCICOSM.aml*.
 6. **Tab 6 — Build Unified EFI**

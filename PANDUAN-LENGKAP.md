@@ -64,6 +64,7 @@ python OpCore-XHUB.py test               # Jalankan seluruh unit test verifikasi
 
 ### Tab 2 — ACPI Patches
 - Patch yang relevan dengan DSDT/SSDT Anda otomatis tercentang (`SSDT-EC`, `SSDT-PLUG-ALT`, `SSDT-RTCAWAC`, `SSDT-USBX`, `SSDT-MCHC`, dll.).
+- **`USBX` vs XHUB USB Mapper (Tidak Konflik):** `USBX` (`Device (USBX)` di `\_SB`) hanya menyuntikkan properti daya/arus USB Apple, sedangkan `SSDT-XHUB` memetakan port di root hub (`RHUB` → `XHUB`, `HUBN` → `HUBX`). Keduanya **saling melengkapi dan aman aktif bersamaan**. Sebaliknya, patch **`USB Reset` harus tetap nonaktif** saat XHUB aktif karena dapat bentrok.
 - Jika Anda mencentang patch yang **tidak cocok dengan DSDT yang dimuat**, aplikasi otomatis menampilkan **peringatan mismatch** agar Anda terhindar dari konflik ACPI.
 - Semua patch yang aktif nanti akan **digabung ke dalam 1 file `SSDT-UNIFIED.aml`**.
 
@@ -83,16 +84,16 @@ Aplikasi menerapkan dua aturan pengaman otomatis:
 ---
 
 ### Tab 4 — XHUB USB Mapper *(100% Kext-less ACPI USB)*
-1. Setelah `Report.json` dimuat di Tab 1, controller USB utama (mis. `\_SB_.PC00.XHCI.RHUB`) otomatis terpilih dengan alamat `_ADR` yang sudah terhitung.
-2. Centang **maksimal 15 port USB** yang benar-benar Anda pakai (ingat: 1 port USB 3.0 fisik dihitung 2 port — 1× `HS` + 1× `SS`), lalu atur tipe konektornya:
-   - `0` = USB 2.0 Type-A
-   - `3` = USB 3.0 Type-A
-   - `9` / `10` = USB Type-C
-   - `255` = Internal (Bluetooth / Webcam / RGB Header)
+1. Setelah `Report.json` atau folder `ACPI` dimuat, klik **Scan Active USB** untuk mendeteksi controller & perangkat USB aktif (`Windows PnP` / `macOS IORegistry` / `Report.json`) dan otomatis menerapkannya ke baris port controller (`Use`, label perangkat, dan `internal` untuk Bluetooth).
+2. **Wajib Verifikasi Fisik Manual:** Tabel ACPI (`DSDT`/`SSDT`) hanya berisi deklarasi firmware OEM, bukan kabel fisik yang terpasang. Uji colok manual perangkat **USB 2.0** (`HSxx`) dan **USB 3.0** (`SSxx`) ke setiap port fisik (1 port USB 3.0 fisik dihitung 2 port), centang **maksimal 15 port** per controller, dan atur tipe konektornya:
+   - `usb2` (`0x00`) = USB 2.0 Type-A
+   - `usb3` (`0x03`) = USB 3.0 Type-A
+   - `typec_sw` / `typec_nosw` (`0x09` / `0x0A`) = USB Type-C
+   - `internal` (`0xFF`) = Internal (Bluetooth / Webcam / RGB Header)
 3. **Simpan & Muat Ulang Mapping (Tidak Perlu Remap Ulang!):**
    - Klik **Save `ports.json`** → tersimpan permanen di `Saved\ports.json` (tidak akan terhapus saat rebuild EFI).
    - Di sesi berikutnya, cukup klik **Load Saved `ports.json`** (atau import dari `usb.json` USBToolBox / `USB.plist` USBMap).
-4. Pastikan opsi **Include XHUB in Unified Build** aktif — saat build, kext USB konflik (`USBToolBox`, `UTBMap`, `USBInjectAll`) otomatis dimatikan dan `XhciPortLimit` diset `False`.
+4. Pastikan **Include XHUB in Unified Build** aktif — saat build, `USBX` tetap dipertahankan agar suplai daya USB optimal, sementara `USB Reset`, `USBToolBox`, `UTBMap`, `USBInjectAll`, dan `XhciPortLimit` otomatis diamankan.
 
 ---
 
