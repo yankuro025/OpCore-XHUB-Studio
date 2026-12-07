@@ -144,7 +144,22 @@ class UnifiedSession:
             "last_result": None,
             "error": None,
         }
+        self.export_status: Dict[str, Any] = {
+            "running": False,
+            "step": "",
+            "progress": 0,
+            "last_result": None,
+            "error": None,
+        }
         self._lock = threading.RLock()
+
+    def _emit_export(self, step: str, progress: int, running: bool = True, error: Optional[str] = None, last_result: Any = None) -> None:
+        self.export_status["running"] = running
+        self.export_status["step"] = step
+        self.export_status["progress"] = int(max(0, min(100, progress)))
+        self.export_status["error"] = error
+        if last_result is not None:
+            self.export_status["last_result"] = last_result
 
     # ------------------------------------------------------------------
     # Logging & Non-Interactive Guard
@@ -225,48 +240,77 @@ class UnifiedSession:
     def export_hardware_report_windows(self) -> Dict[str, Any]:
         if os.name != "nt":
             raise xhub.UserError("Auto-export via Hardware Sniffer is only supported on Windows.")
-        self.log("Fetching Hardware Sniffer...")
-        with self._headless_io() as buf:
-            hw_sniffer = self.o.gather_hardware_sniffer()
-        if not hw_sniffer:
-            raise xhub.UserError("Failed to download or locate Hardware Sniffer.")
+        self._emit_export("Menyiapkan Hardware Sniffer...", 15, running=True, error=None)
+        try:
+            self.log("Fetching Hardware Sniffer...")
+            with self._headless_io() as buf:
+                hw_sniffer = self.o.gather_hardware_sniffer()
+            if not hw_sniffer:
+                raise xhub.UserError("Failed to download or locate Hardware Sniffer.")
 
-        self.log(f"Running Hardware Sniffer -> {self.sysreport_dir}")
-        output = self.r.run({"args": [hw_sniffer, "-e", "-o", str(self.sysreport_dir)]})
-        if output[-1] != 0:
-            code_map = {
-                3: "Error collecting hardware.",
-                4: "Error generating hardware report.",
-                5: "Error dumping ACPI tables.",
-            }
-            raise xhub.UserError(code_map.get(output[-1], f"Hardware Sniffer exited with code {output[-1]}."))
+            self._emit_export("Menjalankan Hardware Sniffer & dump tabel ACPI/DSDT...", 40, running=True)
+            self.log(f"Running Hardware Sniffer -> {self.sysreport_dir}")
+            output = self.r.run({"args": [hw_sniffer, "-e", "-o", str(self.sysreport_dir)]})
+            if output[-1] != 0:
+                code_map = {
+                    3: "Error collecting hardware.",
+                    4: "Error generating hardware report.",
+                    5: "Error dumping ACPI tables.",
+                }
+                raise xhub.UserError(code_map.get(output[-1], f"Hardware Sniffer exited with code {output[-1]}."))
 
-        report_path = self.sysreport_dir / "Report.json"
-        acpi_dir = self.sysreport_dir / "ACPI"
-        res = self.load_hardware_report(str(report_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
-        if self.xhub_all_controllers:
-            try:
-                self.scan_xhub_live_usb(live_os=True)
-                res["state"] = self.get_state_summary()
-            except Exception as exc:
-                self.log(f"Auto Live USB scan warning: {exc}")
-        return res
+            report_path = self.sysreport_dir / "Report.json"
+            acpi_dir = self.sysreport_dir / "ACPI"
+            self._emit_export("Memvalidasi Report.json & menganalisis DSDT / Kexts / PCI...", 70, running=True)
+            res = self.load_hardware_report(str(report_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
+            if self.xhub_all_controllers:
+                self._emit_export("Memindai perangkat USB aktif & memetakan port XHUB...", 90, running=True)
+                try:
+                    self.scan_xhub_live_usb(live_os=True)
+                    res["state"] = self.get_state_summary()
+                except Exception as exc:
+                    self.log(f"Auto Live USB scan warning: {exc}")
+            self._emit_export(
+                "Export Hardware Report selesai!",
+                100,
+                running=False,
+                error=None,
+                last_result={"report_path": str(report_path), "platform": "windows"},
+            )
+            return res
+        except Exception as exc:
+            self._emit_export(f"Export gagal: {exc}", 0, running=False, error=str(exc))
+            raise
 
     def export_hardware_report_macos(self) -> Dict[str, Any]:
         if sys.platform != "darwin":
             raise xhub.UserError("Live macOS hardware scan is only supported on macOS.")
         out_path = self.sysreport_dir / "Report_macOS.json"
-        self.log(f"Scanning live macOS hardware -> {out_path}")
-        macos_scanner.scan_macos_hardware_report(output_path=out_path)
-        acpi_dir = self.sysreport_dir / "ACPI"
-        res = self.load_hardware_report(str(out_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
-        if self.xhub_all_controllers:
-            try:
-                self.scan_xhub_live_usb(live_os=True)
-                res["state"] = self.get_state_summary()
-            except Exception as exc:
-                self.log(f"Auto Live USB scan warning: {exc}")
-        return res
+        self._emit_export("Memulai scan hardware live macOS (ioreg / system_profiler)...", 20, running=True, error=None)
+        try:
+            self.log(f"Scanning live macOS hardware -> {out_path}")
+            macos_scanner.scan_macos_hardware_report(output_path=out_path)
+            acpi_dir = self.sysreport_dir / "ACPI"
+            self._emit_export("Memvalidasi Report_macOS.json & menganalisis ACPI / Kexts / PCI...", 60, running=True)
+            res = self.load_hardware_report(str(out_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
+            if self.xhub_all_controllers:
+                self._emit_export("Memindai perangkat USB aktif & memetakan port XHUB...", 88, running=True)
+                try:
+                    self.scan_xhub_live_usb(live_os=True)
+                    res["state"] = self.get_state_summary()
+                except Exception as exc:
+                    self.log(f"Auto Live USB scan warning: {exc}")
+            self._emit_export(
+                "Scan hardware Mac selesai!",
+                100,
+                running=False,
+                error=None,
+                last_result={"report_path": str(out_path), "platform": "darwin"},
+            )
+            return res
+        except Exception as exc:
+            self._emit_export(f"Scan gagal: {exc}", 0, running=False, error=str(exc))
+            raise
 
     def export_hardware_report_system(self) -> Dict[str, Any]:
         if os.name == "nt":
@@ -613,7 +657,11 @@ class UnifiedSession:
         self.log(f"Platform mode set to: {mode} (effective: {eff})")
         return self.get_state_summary()
 
-    def enforce_smart_kext_rules(self, recently_enabled: Optional[str] = None) -> Dict[str, List[str]]:
+    def enforce_smart_kext_rules(
+        self,
+        recently_enabled: Optional[str] = None,
+        recently_disabled: Optional[str] = None,
+    ) -> Dict[str, List[str]]:
         """
         Enforce 1-package kext bundles and remove all conflicting / same-type kexts.
         Returns {"auto_enabled": [...], "auto_disabled": [...]}.
@@ -634,6 +682,7 @@ class UnifiedSession:
             recently_enabled=recently_enabled,
             xhub_mapper_enabled=bool(self.xhub_include_in_build and self.clean_usb_kexts_with_xhub),
             allow_manual_xhci=self.manual_xhci_unsupported,
+            recently_disabled=recently_disabled,
         )
         if res["auto_enabled"]:
             self.log(f"Kext 1-Paket Wajib aktif otomatis: {', '.join(res['auto_enabled'])}")
@@ -706,7 +755,9 @@ class UnifiedSession:
                 self.log(f"WARNING [Kext {kext.name}]: {warning}")
         else:
             self.k.uncheck_kext(index)
-            rule_changes = self.enforce_smart_kext_rules(recently_enabled=None)
+            rule_changes = self.enforce_smart_kext_rules(
+                recently_disabled=kext.name if not kext.checked else None
+            )
         return {
             "index": index,
             "name": kext.name,
@@ -2390,6 +2441,7 @@ class UnifiedSession:
                 "issue_count": int((self.ocat.last_validation or {}).get("issue_count", 0)),
             },
             "build_status": self.build_status,
+            "export_status": dict(self.export_status),
             "logs": self.logs[-100:],
         }
 

@@ -147,6 +147,7 @@ def enforce_kext_integrity(
     recently_enabled: Optional[str] = None,
     xhub_mapper_enabled: bool = False,
     allow_manual_xhci: bool = False,
+    recently_disabled: Optional[str] = None,
 ) -> Dict[str, List[str]]:
     """
     Enforce 1-package kext bundles AND remove all conflicting / same-type kexts.
@@ -173,6 +174,23 @@ def enforce_kext_integrity(
         kext_maestro_obj.uncheck_kext(idx)
         if not kexts[idx].checked:
             auto_disabled.append(name)
+
+    # --- Step 0b: Cascade uncheck when user explicitly disabled a bundled/required kext ---
+    if recently_disabled:
+        disabled_frontier: Set[str] = {recently_disabled}
+        for _ in range(4):
+            newly_disabled: Set[str] = set()
+            for k in kexts:
+                if not k.checked or k.required:
+                    continue
+                deps = set(KEXT_BUNDLES.get(k.name, [])) | set(getattr(k, "requires_kexts", []) or [])
+                if deps & disabled_frontier:
+                    _disable(k.name)
+                    if not k.checked:
+                        newly_disabled.add(k.name)
+            if not newly_disabled:
+                break
+            disabled_frontier |= newly_disabled
 
     # --- Step 1: Resolve conflicts prioritizing `recently_enabled` ---
     if recently_enabled:

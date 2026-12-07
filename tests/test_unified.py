@@ -1985,6 +1985,76 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
                 gf.github.get_latest_release = orig_rel
                 gf.fetcher.download_and_save_file = orig_dl
 
+    def test_bottom_export_progress_bar_and_async_api(self):
+        import time
+        from urllib.request import Request, urlopen
+
+        html = (APP_ROOT / "web" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="bottom-export-bar"', html)
+        self.assertIn('id="export-progress-fill"', html)
+        self.assertIn('id="export-pct-text"', html)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session = UnifiedSession(root_dir=Path(tmp))
+            st0 = session.get_state_summary()
+            self.assertIn("export_status", st0)
+            self.assertFalse(st0["export_status"]["running"])
+
+            orig_export = session.export_hardware_report_system
+            session.export_hardware_report_system = lambda: {"ok": True}
+            httpd = start_desktop_server(session, port=0, open_window=False)
+            port = httpd.server_address[1]
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                req = Request(
+                    f"http://127.0.0.1:{port}/api/report/export/start",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(res["ok"])
+                self.assertTrue(res["started"])
+                time.sleep(0.1)
+            finally:
+                session.export_hardware_report_system = orig_export
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_uncheck_symmetric_bundle_pair_turns_both_off(self):
+        from Scripts import kext_maestro
+
+        sess = UnifiedSession(root_dir=APP_ROOT)
+        sess.macos_version = "25.99.99"
+        idx = kext_maestro.kext_data.kext_index_by_name
+
+        # Enable AppleIntelCPUPowerManagement -> auto-enables Client
+        sess.toggle_kext(idx["AppleIntelCPUPowerManagement"], True)
+        self.assertTrue(sess.k.kexts[idx["AppleIntelCPUPowerManagement"]].checked)
+        self.assertTrue(sess.k.kexts[idx["AppleIntelCPUPowerManagementClient"]].checked)
+
+        # Uncheck AppleIntelCPUPowerManagement -> both must turn OFF
+        sess.toggle_kext(idx["AppleIntelCPUPowerManagement"], False)
+        self.assertFalse(sess.k.kexts[idx["AppleIntelCPUPowerManagement"]].checked)
+        self.assertFalse(sess.k.kexts[idx["AppleIntelCPUPowerManagementClient"]].checked)
+
+        # Reverse direction: enable Client, then uncheck Client -> both turn OFF
+        sess.toggle_kext(idx["AppleIntelCPUPowerManagementClient"], True)
+        self.assertTrue(sess.k.kexts[idx["AppleIntelCPUPowerManagement"]].checked)
+        sess.toggle_kext(idx["AppleIntelCPUPowerManagementClient"], False)
+        self.assertFalse(sess.k.kexts[idx["AppleIntelCPUPowerManagement"]].checked)
+        self.assertFalse(sess.k.kexts[idx["AppleIntelCPUPowerManagementClient"]].checked)
+
+        # RealtekCardReader pair
+        sess.toggle_kext(idx["RealtekCardReader"], True)
+        self.assertTrue(sess.k.kexts[idx["RealtekCardReaderFriend"]].checked)
+        sess.toggle_kext(idx["RealtekCardReaderFriend"], False)
+        self.assertFalse(sess.k.kexts[idx["RealtekCardReader"]].checked)
+        self.assertFalse(sess.k.kexts[idx["RealtekCardReaderFriend"]].checked)
+
 
 if __name__ == "__main__":
     unittest.main()

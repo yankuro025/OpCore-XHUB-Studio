@@ -708,11 +708,81 @@ function renderBuild() {
   logBox.textContent = (st.logs || []).join("\n");
   logBox.scrollTop = logBox.scrollHeight;
 
-  if (bs.running && !pollTimer) {
-    pollTimer = setInterval(refreshState, 1200);
-  } else if (!bs.running && pollTimer) {
+  renderExportProgressBar(st);
+
+  const es = st.export_status || {};
+  const anyRunning = Boolean(bs.running || es.running);
+  if (anyRunning && !pollTimer) {
+    pollTimer = setInterval(refreshState, es.running ? 600 : 1200);
+  } else if (!anyRunning && pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
+  }
+}
+
+let wasExportRunning = false;
+let exportDismissed = false;
+
+function renderExportProgressBar(st) {
+  const bar = document.getElementById("bottom-export-bar");
+  const titleEl = document.getElementById("export-progress-title");
+  const stepEl = document.getElementById("export-step-text");
+  const pctEl = document.getElementById("export-pct-text");
+  const fillEl = document.getElementById("export-progress-fill");
+  const closeBtn = document.getElementById("btn-close-export-bar");
+  const exportBtn = document.getElementById("btn-export-report");
+  if (!bar) return;
+
+  const es = st.export_status || {};
+  const isMac = st.platform === "darwin";
+  if (exportBtn) {
+    exportBtn.disabled = !!es.running;
+    if (es.running) {
+      exportBtn.textContent = isMac ? "Scanning Mac..." : "Exporting Hardware...";
+    } else {
+      exportBtn.textContent = isMac ? "Scan from This Mac" : "Export Hardware Report (Windows)";
+    }
+  }
+
+  if (es.running) {
+    exportDismissed = false;
+    wasExportRunning = true;
+    bar.classList.remove("hidden", "is-done", "is-error");
+    if (closeBtn) closeBtn.classList.add("hidden");
+    titleEl.textContent = isMac ? "Scanning Hardware Mac..." : "Exporting Hardware Report...";
+    stepEl.textContent = es.step || "Memproses...";
+    const pct = Math.max(5, Math.min(100, Number(es.progress || 0)));
+    pctEl.textContent = `${pct}%`;
+    pctEl.className = "badge badge-info";
+    fillEl.style.width = `${pct}%`;
+    return;
+  }
+
+  if (wasExportRunning) {
+    wasExportRunning = false;
+    if (es.error) {
+      showToast(es.error, true);
+    } else if (es.progress >= 100) {
+      showToast(isMac ? "Hardware Mac berhasil di-scan & dianalisis!" : "Hardware Report exported & analyzed!");
+    }
+  }
+
+  if (!exportDismissed && (es.error || (es.step && es.progress >= 100))) {
+    bar.classList.remove("hidden");
+    bar.classList.toggle("is-error", !!es.error);
+    bar.classList.toggle("is-done", !es.error && es.progress >= 100);
+    if (closeBtn) closeBtn.classList.remove("hidden");
+    titleEl.textContent = es.error
+      ? "Export Hardware Gagal"
+      : isMac
+      ? "Scan Hardware Mac Selesai"
+      : "Export Hardware Report Selesai";
+    stepEl.textContent = es.error || es.step || "Selesai";
+    pctEl.textContent = es.error ? "Error" : "100%";
+    pctEl.className = es.error ? "badge badge-danger" : "badge badge-success";
+    fillEl.style.width = es.error ? "100%" : `${Number(es.progress || 100)}%`;
+  } else {
+    bar.classList.add("hidden");
   }
 }
 
@@ -721,14 +791,29 @@ function escapeHtml(s) {
 }
 
 // Event bindings
+document.getElementById("btn-close-export-bar")?.addEventListener("click", () => {
+  exportDismissed = true;
+  document.getElementById("bottom-export-bar")?.classList.add("hidden");
+});
+
 document.getElementById("btn-export-report").addEventListener("click", async () => {
   const isMac = appState?.platform === "darwin";
+  exportDismissed = false;
+  wasExportRunning = true;
+  const bar = document.getElementById("bottom-export-bar");
+  if (bar) {
+    bar.classList.remove("hidden", "is-done", "is-error");
+    document.getElementById("export-progress-title").textContent = isMac ? "Scanning Hardware Mac..." : "Exporting Hardware Report...";
+    document.getElementById("export-step-text").textContent = "Memulai proses scan hardware...";
+    document.getElementById("export-pct-text").textContent = "5%";
+    document.getElementById("export-progress-fill").style.width = "5%";
+  }
   showToast(isMac ? "Scanning hardware from this Mac... please wait." : "Running Hardware Sniffer... please wait.");
   try {
-    await api("/api/report/export", "POST", {});
+    await api("/api/report/export/start", "POST", {});
     await refreshState();
-    showToast(isMac ? "Hardware Mac berhasil di-scan & dianalisis!" : "Hardware Report exported & analyzed!");
   } catch (e) {
+    wasExportRunning = false;
     showToast(e.message, true);
   }
 });

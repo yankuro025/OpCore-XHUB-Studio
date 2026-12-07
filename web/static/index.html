@@ -1163,6 +1163,22 @@
           </div>
         </div>
       </section>
+
+      <div id="bottom-export-bar" class="bottom-progress-bar hidden" role="status" aria-live="polite">
+        <div class="bottom-progress-head">
+          <div class="bottom-progress-meta">
+            <strong id="export-progress-title">Export Hardware Report</strong>
+            <span id="export-step-text" class="muted small">Menyiapkan...</span>
+          </div>
+          <div class="bottom-progress-actions">
+            <span id="export-pct-text" class="badge badge-info">0%</span>
+            <button type="button" class="btn btn-sm hidden" id="btn-close-export-bar" title="Tutup">✕</button>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="export-progress-fill"></div>
+        </div>
+      </div>
     </main>
     </div>
   </div>

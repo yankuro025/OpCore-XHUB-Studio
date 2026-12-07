@@ -261,6 +261,21 @@ def make_handler(session: UnifiedSession):
                     res = session.export_hardware_report_system()
                     self._send_json({"ok": True, "data": res})
 
+                elif path == "/api/report/export/start":
+                    if session.export_status.get("running"):
+                        self._send_json({"ok": False, "error": "Hardware export is already running."}, status=409)
+                        return
+                    session._emit_export("Memulai export Hardware Report...", 5, running=True, error=None)
+
+                    def _export_worker():
+                        try:
+                            session.export_hardware_report_system()
+                        except Exception as exc:
+                            session._emit_export(f"Export gagal: {exc}", 0, running=False, error=str(exc))
+
+                    threading.Thread(target=_export_worker, daemon=True).start()
+                    self._send_json({"ok": True, "started": True})
+
                 elif path == "/api/report/load":
                     res = session.load_hardware_report(body["path"], acpi_dir=body.get("acpi_dir"))
                     self._send_json({"ok": True, "data": res})
