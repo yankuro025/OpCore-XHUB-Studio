@@ -1719,6 +1719,13 @@ class UnifiedSession:
             with self._headless_io():
                 self.o.gather_bootloader_kexts(self.k.kexts, self.macos_version)
 
+            manual_kexts = list(getattr(self.o, "manual_download_kexts", []) or [])
+            for mk in manual_kexts:
+                self.log(
+                    f"WARNING [Download Manual Wajib]: {mk['name']} ({mk['bundle_name']}) tidak dapat diunduh otomatis "
+                    f"({mk['reason']}). Download manual di: {mk['manual_url']} -> letakkan di {mk['efi_path']}"
+                )
+
             # Step 3: Copy EFI Base
             emit("Preparing EFI base directory...", 35)
             self.u.create_folder(str(self.result_dir), remove_content=True)
@@ -1884,7 +1891,24 @@ class UnifiedSession:
             emit("Installing Kexts and updating config.plist...", 80)
             kexts_directory = str(self.result_dir / "EFI" / "OC" / "Kexts")
             with self._headless_io():
-                self.k.install_kexts_to_efi(self.macos_version, kexts_directory)
+                skipped_copy = self.k.install_kexts_to_efi(self.macos_version, kexts_directory, skip_missing=True) or []
+                for sname in skipped_copy:
+                    if not any(m.get("name") == sname for m in manual_kexts):
+                        kidx = kext_maestro.kext_data.kext_index_by_name.get(sname)
+                        kobj = self.k.kexts[kidx] if kidx is not None else None
+                        if kobj is not None:
+                            manual_kexts.append(
+                                self.o._build_manual_download_note(
+                                    kobj, sname, sname, "File kext tidak tersedia di OCK_Files"
+                                )
+                            )
+                if self.tidy_efi_kexts:
+                    packed_map = self._pack_efi_kext_plugins(Path(kexts_directory))
+                    for parent_name, children in packed_map.items():
+                        self.log(
+                            f"Tidy EFI Kexts: packed {len(children)} plugin(s) into "
+                            f"{parent_name}/Contents/PlugIns ({', '.join(children)})."
+                        )
                 config_data["Kernel"]["Add"] = self.k.load_kexts(
                     self.customized_hardware, self.macos_version, kexts_directory
                 )
@@ -1975,6 +1999,7 @@ class UnifiedSession:
                 "xhub_included": xhub_active_in_build,
                 "xhub_renames": xhub_renames,
                 "tidy_kexts": tidy_stats,
+                "manual_download_kexts": manual_kexts,
                 "bios_requirements": self.check_bios_requirements(),
                 "motherboard": self.customized_hardware.get("Motherboard", {}).get("Name", "Unknown"),
                 "smbios": self.smbios_model,
@@ -2036,6 +2061,86 @@ class UnifiedSession:
                     os.remove(fp)
             except OSError:
                 pass
+
+    EXTENSIONS_CONTAINER_KEXTS: Tuple[str, ...] = (
+        "CpuTscSync.kext",
+        "FeatureUnlock.kext",
+        "CpuTopologyRebuild.kext",
+        "RestrictEvents.kext",
+    )
+
+    def _move_kexts_into_plugins(
+        self,
+        kexts_dir: Path,
+        parent_name: str,
+        child_names: Iterable[str],
+        container_plist: Optional[dict] = None,
+    ) -> List[str]:
+        """Move present top-level child kexts into <parent_name>/Contents/PlugIns/."""
+        existing_children = [
+            kexts_dir / cname
+            for cname in child_names
+            if (kexts_dir / cname).is_dir() and cname != parent_name
+        ]
+        if not existing_children:
+            return []
+
+        parent_dir = kexts_dir / parent_name
+        if not parent_dir.is_dir():
+            if container_plist is None:
+                return []
+            contents_dir = parent_dir / "Contents"
+            contents_dir.mkdir(parents=True, exist_ok=True)
+            (contents_dir / "Info.plist").write_bytes(plistlib.dumps(container_plist))
+
+        plugins_dir = parent_dir / "Contents" / "PlugIns"
+        moved: List[str] = []
+        for src in existing_children:
+            plugins_dir.mkdir(parents=True, exist_ok=True)
+            dst = plugins_dir / src.name
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.move(str(src), str(dst))
+            moved.append(src.name)
+        return moved
+
+    def _pack_efi_kext_plugins(self, kexts_dir: Path) -> Dict[str, List[str]]:
+        """Bundle companion kexts into parent PlugIns folders (VirtualSMC, AppleALC, WiFiTahoeBridge, Extensions)."""
+        smc_plugins = sorted(
+            f"{k.name}.kext" for k in kext_maestro.kext_data.kexts if k.category == "VirtualSMC Plugins"
+        )
+        groups: List[Tuple[str, Iterable[str], Optional[dict]]] = [
+            ("VirtualSMC.kext", smc_plugins, None),
+            ("AppleALC.kext", ("SimpleHDA.kext",), None),
+            (
+                "WiFiTahoeBridge.kext",
+                ("IOSkywalkFamily.kext", "IO80211FamilyLegacy.kext", "AirPortBrcmNIC-Tahoe.kext"),
+                None,
+            ),
+            (
+                "Extensions.kext",
+                self.EXTENSIONS_CONTAINER_KEXTS,
+                {
+                    "CFBundleDevelopmentRegion": "English",
+                    "CFBundleIdentifier": "org.opcore.Extensions",
+                    "CFBundleInfoDictionaryVersion": "6.0",
+                    "CFBundleName": "Extensions",
+                    "CFBundlePackageType": "KEXT",
+                    "CFBundleShortVersionString": "1.0.0",
+                    "CFBundleVersion": "1.0.0",
+                },
+            ),
+        ]
+        packed: Dict[str, List[str]] = {}
+        for parent_name, children, container_plist in groups:
+            moved = self._move_kexts_into_plugins(kexts_dir, parent_name, children, container_plist)
+            if moved:
+                packed[parent_name] = moved
+        return packed
+
+    def _pack_virtualsmc_plugins(self, kexts_dir: Path) -> List[str]:
+        """Backward-compatible wrapper returning moved VirtualSMC plugin names."""
+        return self._pack_efi_kext_plugins(kexts_dir).get("VirtualSMC.kext", [])
 
     def _tidy_efi_kexts(self, config_data: dict, kexts_dir: Path) -> Dict[str, int]:
         """

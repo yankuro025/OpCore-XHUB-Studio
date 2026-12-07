@@ -1426,11 +1426,11 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
                 self.assertNotIn("NullMothNVIDIA", info)
                 self.assertTrue(info["NootRX"].get("cached_local"))
 
-                # Without cached NootRX, raises clear ChefKiss URL error
+                # Without cached NootRX, records non-blocking manual download note with ChefKiss URL
                 cached_nootrx.rmdir()
-                with self.assertRaises(ValueError) as ctx:
-                    gf.fetch_latest_products_info([nootrx])
-                self.assertIn("git.chefkiss.dev/AppleHax/NootRX", str(ctx.exception))
+                gf.fetch_latest_products_info([nootrx])
+                self.assertIn(("ChefKissInc", "NootRX"), gf._unresolved_repos)
+                self.assertIn("git.chefkiss.dev/AppleHax/NootRX", gf._unresolved_repos[("ChefKissInc", "NootRX")])
         finally:
             nullmoth.checked = False
             nootrx.checked = False
@@ -1826,6 +1826,164 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
         finally:
             gf.fetcher.fetch_and_parse_content = orig_fetch
             gf.github.get_latest_release = orig_rel
+
+    def test_pack_virtualsmc_plugins_and_kernel_add_order(self):
+        import plistlib
+        from Scripts import kext_maestro
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            session = UnifiedSession(root_dir=APP_ROOT)
+            session.macos_version = "25.99.99"
+            idx = kext_maestro.kext_data.kext_index_by_name
+            for name in (
+                "Lilu", "VirtualSMC", "SMCProcessor", "SMCSuperIO", "SMCRadeonSensors",
+                "AppleALC", "SimpleHDA",
+                "WiFiTahoeBridge", "IOSkywalkFamily", "IO80211FamilyLegacy", "AirPortBrcmNIC-Tahoe",
+                "CpuTscSync", "FeatureUnlock", "CpuTopologyRebuild", "RestrictEvents",
+            ):
+                session.k.kexts[idx[name]].checked = True
+
+            kexts_dir = root / "EFI" / "OC" / "Kexts"
+            defs = {
+                "Lilu": ("as.vit9696.Lilu", {}),
+                "VirtualSMC": ("as.vit9696.VirtualSMC", {"as.vit9696.Lilu": "1.0.0"}),
+                "SMCProcessor": ("as.vit9696.SMCProcessor", {"as.vit9696.Lilu": "1.0.0", "as.vit9696.VirtualSMC": "1.0.0"}),
+                "SMCSuperIO": ("as.vit9696.SMCSuperIO", {"as.vit9696.Lilu": "1.0.0", "as.vit9696.VirtualSMC": "1.0.0"}),
+                "SMCRadeonSensors": ("org.ChefKiss.SMCRadeonSensors", {"as.vit9696.Lilu": "1.0.0"}),
+                "AppleALC": ("as.vit9696.AppleALC", {"as.vit9696.Lilu": "1.0.0"}),
+                "SimpleHDA": ("cn.laobamac.SimpleHDA", {"as.vit9696.Lilu": "1.0.0"}),
+                "WiFiTahoeBridge": ("com.hamedafra.WiFiTahoeBridge", {"as.vit9696.Lilu": "1.0.0"}),
+                "IOSkywalkFamily": ("com.apple.iokit.IOSkywalkFamily", {}),
+                "IO80211FamilyLegacy": ("com.apple.iokit.IO80211FamilyLegacy", {"com.apple.iokit.IOSkywalkFamily": "1.0.0"}),
+                "AirPortBrcmNIC-Tahoe": ("com.apple.driver.AirPort.BrcmNIC", {"com.apple.iokit.IO80211FamilyLegacy": "1.0.0"}),
+                "CpuTscSync": ("as.vit9696.CpuTscSync", {"as.vit9696.Lilu": "1.0.0"}),
+                "FeatureUnlock": ("as.vit9696.FeatureUnlock", {"as.vit9696.Lilu": "1.0.0"}),
+                "CpuTopologyRebuild": ("com.b00t0x.CpuTopologyRebuild", {"as.vit9696.Lilu": "1.0.0"}),
+                "RestrictEvents": ("as.vit9696.RestrictEvents", {"as.vit9696.Lilu": "1.0.0"}),
+            }
+            for kname, (bid, libs) in defs.items():
+                mac_dir = kexts_dir / f"{kname}.kext" / "Contents" / "MacOS"
+                mac_dir.mkdir(parents=True)
+                (kexts_dir / f"{kname}.kext" / "Contents" / "Info.plist").write_bytes(
+                    plistlib.dumps({
+                        "CFBundleIdentifier": bid,
+                        "CFBundleExecutable": kname,
+                        "CFBundleVersion": "1.0.0",
+                        "OSBundleLibraries": libs,
+                    })
+                )
+                (mac_dir / kname).write_bytes(b"\xcf\xfa\xed\xfe")
+
+            packed = session._pack_efi_kext_plugins(kexts_dir)
+            self.assertEqual(set(packed["VirtualSMC.kext"]), {"SMCProcessor.kext", "SMCRadeonSensors.kext", "SMCSuperIO.kext"})
+            self.assertEqual(packed["AppleALC.kext"], ["SimpleHDA.kext"])
+            self.assertEqual(
+                packed["WiFiTahoeBridge.kext"],
+                ["IOSkywalkFamily.kext", "IO80211FamilyLegacy.kext", "AirPortBrcmNIC-Tahoe.kext"],
+            )
+            self.assertEqual(
+                set(packed["Extensions.kext"]),
+                {"CpuTscSync.kext", "FeatureUnlock.kext", "CpuTopologyRebuild.kext", "RestrictEvents.kext"},
+            )
+            top_level = sorted(p.name for p in kexts_dir.iterdir() if p.is_dir())
+            self.assertEqual(top_level, ["AppleALC.kext", "Extensions.kext", "Lilu.kext", "VirtualSMC.kext", "WiFiTahoeBridge.kext"])
+
+            cfg = {"Kernel": {"Add": session.k.load_kexts({}, "25.99.99", str(kexts_dir))}}
+            stats = session._tidy_efi_kexts(cfg, kexts_dir)
+            self.assertEqual(stats["kept_entries"], 16)
+
+            paths = [e["BundlePath"] for e in cfg["Kernel"]["Add"]]
+            self.assertEqual(paths[0], "Lilu.kext")
+            for parent, child in [
+                ("VirtualSMC.kext", "VirtualSMC.kext/Contents/PlugIns/SMCProcessor.kext"),
+                ("VirtualSMC.kext", "VirtualSMC.kext/Contents/PlugIns/SMCRadeonSensors.kext"),
+                ("VirtualSMC.kext", "VirtualSMC.kext/Contents/PlugIns/SMCSuperIO.kext"),
+                ("AppleALC.kext", "AppleALC.kext/Contents/PlugIns/SimpleHDA.kext"),
+                ("WiFiTahoeBridge.kext", "WiFiTahoeBridge.kext/Contents/PlugIns/IOSkywalkFamily.kext"),
+                ("WiFiTahoeBridge.kext", "WiFiTahoeBridge.kext/Contents/PlugIns/IO80211FamilyLegacy.kext"),
+                ("WiFiTahoeBridge.kext", "WiFiTahoeBridge.kext/Contents/PlugIns/AirPortBrcmNIC-Tahoe.kext"),
+                ("Extensions.kext", "Extensions.kext/Contents/PlugIns/CpuTscSync.kext"),
+                ("Extensions.kext", "Extensions.kext/Contents/PlugIns/FeatureUnlock.kext"),
+                ("Extensions.kext", "Extensions.kext/Contents/PlugIns/CpuTopologyRebuild.kext"),
+                ("Extensions.kext", "Extensions.kext/Contents/PlugIns/RestrictEvents.kext"),
+            ]:
+                self.assertIn(parent, paths)
+                self.assertIn(child, paths)
+                self.assertGreater(paths.index(child), paths.index(parent), f"{child} must load after {parent}")
+            # Verify Extensions.kext has empty ExecutablePath and AppleALC precedes SimpleHDA
+            ext_entry = next(e for e in cfg["Kernel"]["Add"] if e["BundlePath"] == "Extensions.kext")
+            self.assertEqual(ext_entry["ExecutablePath"], "")
+
+    def test_build_continues_with_manual_download_note_for_undownloadable_kext(self):
+        import plistlib
+        from Scripts import gathering_files, kext_maestro
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ock_dir = root / "OCK_Files"
+            oc_dir = ock_dir / "OpenCorePkg" / "EFI" / "OC"
+            for sub in ("ACPI", "Drivers", "Kexts", "Tools"):
+                (oc_dir / sub).mkdir(parents=True)
+            (oc_dir / "config.plist").write_bytes(plistlib.dumps({
+                "ACPI": {"Add": [], "Delete": [], "Patch": [], "Quirks": {}},
+                "Booter": {"Quirks": {}},
+                "DeviceProperties": {"Add": {}, "Delete": {}},
+                "Kernel": {"Add": [], "Block": [], "Emulate": {}, "Patch": [], "Quirks": {}},
+                "Misc": {"Boot": {}, "Debug": {}, "Security": {}, "Tools": []},
+                "NVRAM": {"Add": {}, "Delete": {}},
+                "PlatformInfo": {"Generic": {}},
+                "UEFI": {"Drivers": []},
+            }))
+            lilu_mac = ock_dir / "Lilu" / "Lilu.kext" / "Contents" / "MacOS"
+            lilu_mac.mkdir(parents=True)
+            (ock_dir / "Lilu" / "Lilu.kext" / "Contents" / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleIdentifier": "as.vit9696.Lilu", "CFBundleExecutable": "Lilu", "CFBundleVersion": "1.7.3", "OSBundleLibraries": {}})
+            )
+            (lilu_mac / "Lilu").write_bytes(b"\xcf\xfa\xed\xfe")
+
+            gf = gathering_files.gatheringFiles()
+            gf.ock_files_dir = str(ock_dir)
+            gf.download_history_file = str(ock_dir / "history.json")
+            orig_fetch = gf.fetcher.fetch_and_parse_content
+            orig_rel = gf.github.get_latest_release
+            orig_dl = gf.fetcher.download_and_save_file
+            try:
+                gf.fetcher.fetch_and_parse_content = lambda url, t=None: {
+                    "OpenCorePkg": {"versions": [{"release": {"id": 1}, "links": {"release": "https://example.com/oc.zip"}, "hashes": {"release": {"sha256": "aa"}}}]},
+                }
+                def fake_rel(owner, repo):
+                    if repo == "NootRX":
+                        raise ValueError("No GitHub releases found for ChefKissInc/NootRX.")
+                    return {"assets": [{"product_name": "SMCRadeonSensors", "id": 5, "url": "https://example.com/smc.zip", "sha256": "55"}]}
+                gf.github.get_latest_release = fake_rel
+                gf.fetcher.download_and_save_file = lambda u, out, sha=None: False
+
+                km = kext_maestro.KextMaestro()
+                km.ock_files_dir = str(ock_dir)
+                idx = kext_maestro.kext_data.kext_index_by_name
+                for k in km.kexts:
+                    k.checked = k.name in ("Lilu", "NootRX", "SMCRadeonSensors")
+
+                ok = gf.gather_bootloader_kexts(km.kexts, "25.99.99")
+                self.assertTrue(ok)
+                manual_by_name = {m["name"]: m for m in gf.manual_download_kexts}
+                self.assertIn("NootRX", manual_by_name)
+                self.assertEqual(manual_by_name["NootRX"]["manual_url"], "https://git.chefkiss.dev/AppleHax/NootRX")
+                self.assertEqual(manual_by_name["NootRX"]["efi_path"], "EFI/OC/Kexts/NootRX.kext")
+                self.assertIn("SMCRadeonSensors", manual_by_name)
+                self.assertEqual(manual_by_name["SMCRadeonSensors"]["manual_url"], "https://example.com/smc.zip")
+                self.assertTrue(Path(km.kexts[idx["Lilu"]].source_path).is_dir())
+
+                dest_kexts = root / "Result" / "EFI" / "OC" / "Kexts"
+                dest_kexts.mkdir(parents=True)
+                skipped = km.install_kexts_to_efi("25.99.99", str(dest_kexts), skip_missing=True)
+                self.assertEqual(set(skipped), {"NootRX", "SMCRadeonSensors"})
+                self.assertTrue((dest_kexts / "Lilu.kext").is_dir())
+            finally:
+                gf.fetcher.fetch_and_parse_content = orig_fetch
+                gf.github.get_latest_release = orig_rel
+                gf.fetcher.download_and_save_file = orig_dl
 
 
 if __name__ == "__main__":

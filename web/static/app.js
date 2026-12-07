@@ -635,15 +635,38 @@ function renderBuild() {
   document.getElementById("btn-start-build").disabled = !!bs.running || !hasBuildSource;
 
   const resBox = document.getElementById("build-result-box");
+  const manualBox = document.getElementById("build-manual-kexts-box");
   if (bs.last_result) {
     const r = bs.last_result;
-    resBox.innerHTML = `<strong>Build Successful!</strong><br/>
+    const manualList = r.manual_download_kexts || [];
+    resBox.innerHTML = `<strong>${manualList.length ? "Build Selesai (dengan catatan download manual)" : "Build Successful!"}</strong><br/>
       EFI Folder: <code>${escapeHtml(r.efi_dir)}</code><br/>
       Single Unified SSDT: <code>${escapeHtml(r.unified_aml || "None")}</code><br/>
       Merged Sources (${r.merged_ssdts.length}): ${escapeHtml(r.merged_ssdts.join(", ") || "None")}`;
     resBox.classList.remove("hidden");
+
+    if (manualBox) {
+      if (manualList.length) {
+        const itemsHtml = manualList
+          .map(
+            (mk) =>
+              `<li><strong>${escapeHtml(mk.name)}</strong> (<code>${escapeHtml(mk.bundle_name)}</code>) — ${escapeHtml(mk.reason || "")}<br/>` +
+              `Wajib download manual di: ${
+                mk.manual_url
+                  ? `<a href="${escapeHtml(mk.manual_url)}" target="_blank" rel="noopener">${escapeHtml(mk.manual_url)}</a>`
+                  : "<em>Cek repo resmi kext</em>"
+              }<br/>Lalu salin ke: <code>${escapeHtml(mk.efi_path || "EFI/OC/Kexts/")}</code></li>`
+          )
+          .join("");
+        manualBox.innerHTML = `<strong>⚠ Catatan: ${manualList.length} Kext Harus Download Manual</strong> (build EFI tetap dilanjutkan tanpa memblokir file lain):<ul class="bios-list">${itemsHtml}</ul>`;
+        manualBox.classList.remove("hidden");
+      } else {
+        manualBox.classList.add("hidden");
+      }
+    }
   } else {
     resBox.classList.add("hidden");
+    if (manualBox) manualBox.classList.add("hidden");
   }
 
   const errBox = document.getElementById("build-error-box");

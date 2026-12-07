@@ -228,7 +228,7 @@
             </label>
             <label class="checkbox-label">
               <input type="checkbox" id="chk-tidy-efi-kexts" checked />
-              Tidy EFI Kexts (prune duplicate/unused PlugIns &amp; disabled Kernel-&gt;Add entries)
+              Tidy EFI Kexts (pack SMC*, SimpleHDA, WiFiTahoe &amp; Extensions plugins neatly + prune unused PlugIns)
             </label>
             <button class="btn btn-secondary" id="btn-save-unified-settings">Save Settings</button>
           </div>
@@ -997,6 +997,7 @@
             <div class="progress-fill" id="build-progress-fill"></div>
           </div>
           <div id="build-result-box" class="alert alert-success hidden"></div>
+          <div id="build-manual-kexts-box" class="alert alert-warn hidden"></div>
           <div id="build-error-box" class="alert alert-danger hidden"></div>
         </div>
 

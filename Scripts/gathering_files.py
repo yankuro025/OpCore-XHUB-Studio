@@ -25,6 +25,45 @@ class gatheringFiles:
         self.hyper_threading_patches_url = "https://github.com/b00t0x/CpuTopologyRebuild/raw/refs/heads/master/patches_ht.plist"
         self.ock_files_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "OCK_Files")
         self.download_history_file = os.path.join(self.ock_files_dir, "history.json")
+        self._unresolved_repos = {}
+        self.manual_download_kexts = []
+
+    def _build_manual_download_note(self, kext, product_name, bundle_name, reason, override_url=None):
+        owner = (getattr(kext, "github_repo", None) or {}).get("owner")
+        repo = (getattr(kext, "github_repo", None) or {}).get("repo")
+        default_url = (
+            "https://git.chefkiss.dev/AppleHax/NootRX"
+            if kext.name == "NootRX"
+            else (getattr(kext, "download_info", None) or {}).get("url")
+            or (f"https://github.com/{owner}/{repo}/releases" if owner and repo else "")
+        )
+        return {
+            "name": kext.name,
+            "bundle_name": f"{bundle_name}.kext",
+            "product_name": product_name,
+            "reason": str(reason),
+            "manual_url": override_url or default_url,
+            "cache_path": os.path.join(self.ock_files_dir, product_name, f"{bundle_name}.kext"),
+            "efi_path": f"EFI/OC/Kexts/{bundle_name}.kext",
+            "note": "Kext tidak dapat diunduh otomatis dan harus diunduh manual, lalu salin ke EFI/OC/Kexts/ (atau cache OCK_Files/) sebelum boot.",
+        }
+
+    def _record_manual_download(self, note):
+        if not any(item.get("name") == note.get("name") for item in self.manual_download_kexts):
+            self.manual_download_kexts.append(note)
+
+    def _try_local_cache_or_record(self, kext, product_name, bundle_name, reason, override_url=None):
+        for cand_dir in (product_name, kext.name):
+            cand = os.path.join(self.ock_files_dir, cand_dir, bundle_name + ".kext")
+            if os.path.isdir(cand):
+                kext.source_path = cand
+                print(f"\nUsing local cached {product_name} from {cand}.")
+                return True
+        note = self._build_manual_download_note(kext, product_name, bundle_name, reason, override_url=override_url)
+        self._record_manual_download(note)
+        kext.source_path = None
+        print(f"\n[Manual Download Required] {kext.name}: {reason} -> {note['manual_url']}")
+        return False
 
     def _load_download_history(self):
         history_data = self.utils.read_file(self.download_history_file)
@@ -55,6 +94,7 @@ class gatheringFiles:
 
     def fetch_latest_products_info(self, kexts):
         latest_products = {}
+        self._unresolved_repos = {}
         dortania_builds_data = self.fetcher.fetch_and_parse_content(self.dortania_builds_url, "json")
         if not isinstance(dortania_builds_data, dict) or not dortania_builds_data.get("OpenCorePkg", {}).get("versions"):
             raise ValueError("Could not find download information for OpenCorePkg.")
@@ -99,18 +139,18 @@ class gatheringFiles:
                 else:
                     try:
                         latest_release = self.github.get_latest_release(kext.github_repo.get("owner"), kext.github_repo.get("repo")) or {}
-                    except ValueError as err:
+                    except Exception as err:
                         cached_bundle = os.path.join(self.ock_files_dir, kext.name, kext.name + ".kext")
                         if os.path.isdir(cached_bundle):
                             add_product_info({"product_name": kext.name, "cached_local": True})
                             continue
-                        if kext.name == "NootRX":
-                            raise ValueError(
-                                "NootRX tidak tersedia di GitHub Releases (ChefKissInc pindah ke https://git.chefkiss.dev/AppleHax/NootRX). "
-                                "Download manual NootRX.kext lewat browser lalu letakkan di '{}' (atau pakai WhateverGreen untuk RX 6600 XT / Navi 21-23)."
-                                .format(cached_bundle)
-                            ) from err
-                        raise
+                        reason = (
+                            "NootRX pindah ke https://git.chefkiss.dev/AppleHax/NootRX (tidak tersedia via GitHub Releases)"
+                            if kext.name == "NootRX"
+                            else str(err)
+                        )
+                        self._unresolved_repos[repository] = reason
+                        continue
                     assets = latest_release.get("assets") or []
                     if kext.name == "AirportItlwm-Tahoe":
                         assets = [a for a in assets if a.get("product_name") == "AirportItlwm-Tahoe"]
@@ -202,6 +242,8 @@ class gatheringFiles:
         
         self.utils.create_folder(self.ock_files_dir)
 
+        self.manual_download_kexts = []
+        failed_products = {}
         seen_products = set()
 
         for product in kexts + [{"Name": "OpenCorePkg"}]:
@@ -250,9 +292,18 @@ class gatheringFiles:
             if bundle_name == "Feixiao":
                 bundle_name = "rtw88"
 
+            if not isinstance(product, dict) and product.github_repo:
+                repo_key = (product.github_repo.get("owner"), product.github_repo.get("repo"))
+                if repo_key in self._unresolved_repos and product_name not in latest_products:
+                    self._try_local_cache_or_record(product, product_name, bundle_name, self._unresolved_repos[repo_key])
+                    continue
+
             product_info = latest_products.get(product_name)
             
             if product_info is None:
+                if not isinstance(product, dict):
+                    self._try_local_cache_or_record(product, product_name, bundle_name, f"Informasi rilis/download untuk {product_name} tidak ditemukan.")
+                    continue
                 raise ValueError("Could not find download information for {}.".format(product_name))
 
             if not isinstance(product, dict):
@@ -267,7 +318,15 @@ class gatheringFiles:
             sha256_hash = product_info.get("sha256")
 
             if not product_download_url:
+                if not isinstance(product, dict):
+                    self._try_local_cache_or_record(product, product_name, bundle_name, f"URL download untuk {product_name} kosong.")
+                    continue
                 raise ValueError("Could not find download URL for {}.".format(product_name))
+
+            if product_name in failed_products:
+                if not isinstance(product, dict):
+                    self._try_local_cache_or_record(product, product_name, bundle_name, failed_products[product_name], override_url=product_download_url)
+                continue
 
             if product_name in seen_products:
                 continue
@@ -347,6 +406,14 @@ class gatheringFiles:
 
                 saved = self.move_bootloader_kexts_to_product_directory(product_name, working_dir)
                 self._save_download_history(local_download_history, product_name, product_id, product_download_url, sha256_hash)
+            except Exception as err:
+                if isinstance(product, dict) or "OpenCore" in product_name:
+                    if os.path.isfile(os.path.join(asset_dir, "EFI", "OC", "config.plist")):
+                        print(f"\nUsing cached {product_name} from {asset_dir} (download unavailable: {err}).")
+                        continue
+                    raise
+                failed_products[product_name] = str(err)
+                self._try_local_cache_or_record(product, product_name, bundle_name, str(err), override_url=product_download_url)
             finally:
                 if saved or not os.path.exists(os.path.join(working_dir, "previous")):
                     shutil.rmtree(working_dir, ignore_errors=True)

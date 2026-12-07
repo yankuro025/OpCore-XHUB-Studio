@@ -542,13 +542,17 @@ class KextMaestro:
 
         return needs_oclp
 
-    def install_kexts_to_efi(self, macos_version, kexts_directory):
+    def install_kexts_to_efi(self, macos_version, kexts_directory, skip_missing=False):
+        skipped = []
         for kext in self.kexts:
             if not kext.checked or kext.name in ("NullMothNVIDIA",):
                 continue
 
             source_kext_path = kext.source_path
             if not source_kext_path or not os.path.isdir(source_kext_path):
+                if skip_missing:
+                    skipped.append(kext.name)
+                    continue
                 raise FileNotFoundError(
                     "Selected kext {} is missing from {} (source: {}).".format(kext.name, self.ock_files_dir, source_kext_path))
             destination_kext_path = os.path.join(
@@ -559,6 +563,7 @@ class KextMaestro:
             except (OSError, shutil.Error) as error:
                 raise OSError("Could not copy selected kext {} from {} to {}: {}".format(
                     kext.name, source_kext_path, destination_kext_path, error)) from error
+        return skipped
 
     def process_kext(self, kexts_directory, kext_path):
         try:
@@ -661,8 +666,8 @@ class KextMaestro:
 
                 bundle_list.append(bundle_info)
 
-        bundle_dict = {bundle["BundleIdentifier"]
-            : bundle for bundle in bundle_list}
+        bundle_dict = {bundle["BundleIdentifier"]: bundle for bundle in bundle_list}
+        bundle_by_path = {bundle["BundlePath"]: bundle for bundle in bundle_list}
 
         sorted_bundles = []
 
@@ -685,6 +690,13 @@ class KextMaestro:
             if selected_kext is not None:
                 bundle["MaxKernel"] = selected_kext.max_darwin_version
                 bundle["MinKernel"] = selected_kext.min_darwin_version
+
+            bpath = bundle.get("BundlePath", "")
+            if "/Contents/PlugIns/" in bpath:
+                parent_path = bpath.rsplit("/Contents/PlugIns/", 1)[0]
+                parent_bundle = bundle_by_path.get(parent_path)
+                if parent_bundle is not None and parent_bundle is not bundle:
+                    visit(parent_bundle)
 
             for dep_identifier in bundle.get("BundleLibraries"):
                 if dep_identifier in bundle_dict:
