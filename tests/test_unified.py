@@ -1357,6 +1357,20 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
         self.assertIn("USB3.0 Hub", p_ss09["label"])
         self.assertIn("SanDisk Extreme", p_ss09["label"])
 
+    def test_headless_io_accepts_resize_kwarg_on_head(self):
+        from Scripts import utils as oc_utils
+
+        with tempfile.TemporaryDirectory() as tmp:
+            session = UnifiedSession(root_dir=Path(tmp))
+            u = oc_utils.Utils()
+            with session._headless_io() as buf:
+                u.adjust_window_size("line1\nline2")
+                u.head("Choosing Codec Layout ID", resize=False)
+                u.head("Customize SMBIOS Model", width=80, resize=False)
+            out = buf.getvalue()
+            self.assertIn("=== Choosing Codec Layout ID ===", out)
+            self.assertIn("=== Customize SMBIOS Model ===", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -165,6 +165,7 @@ class UnifiedSession:
         """
         orig_req = oc_utils.Utils.request_input
         orig_head = oc_utils.Utils.head
+        orig_resize = oc_utils.Utils.adjust_window_size
 
         prompt_calls = [0]
 
@@ -181,19 +182,24 @@ class UnifiedSession:
                 return "1"
             return ""
 
-        def _fake_head(utils_self, text="", width=68):
+        def _fake_head(utils_self, text=None, width=68, resize=True, *args, **kwargs):
             if text:
                 print(f"=== {text} ===")
+
+        def _fake_resize(utils_self, content="", *args, **kwargs):
+            return None
 
         buf = io.StringIO()
         oc_utils.Utils.request_input = _fake_input
         oc_utils.Utils.head = _fake_head
+        oc_utils.Utils.adjust_window_size = _fake_resize
         try:
             with contextlib.redirect_stdout(buf):
                 yield buf
         finally:
             oc_utils.Utils.request_input = orig_req
             oc_utils.Utils.head = orig_head
+            oc_utils.Utils.adjust_window_size = orig_resize
 
     # ------------------------------------------------------------------
     # XHUB Visible Controllers Helper
