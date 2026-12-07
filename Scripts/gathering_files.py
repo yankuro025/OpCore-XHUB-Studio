@@ -60,7 +60,7 @@ class gatheringFiles:
             raise ValueError("Could not find download information for OpenCorePkg.")
         seen_repos = set()
 
-        def add_product_info(products):
+        def add_product_info(products, overwrite=True):
             if isinstance(products, dict):
                 products = [products]
 
@@ -69,6 +69,8 @@ class gatheringFiles:
                     continue
                 name = product.get("product_name")
                 if not name:
+                    continue
+                if not overwrite and name in latest_products:
                     continue
 
                 latest_products[name] = product.copy()
@@ -109,7 +111,10 @@ class gatheringFiles:
                                 .format(cached_bundle)
                             ) from err
                         raise
-                    add_product_info(latest_release.get("assets"))
+                    assets = latest_release.get("assets") or []
+                    if kext.name == "AirportItlwm-Tahoe":
+                        assets = [a for a in assets if a.get("product_name") == "AirportItlwm-Tahoe"]
+                    add_product_info(assets, overwrite=False)
 
         add_product_info({
             "product_name": "OpenCorePkg",
@@ -217,6 +222,17 @@ class gatheringFiles:
                 product_name += version
             elif product_name in {"ForbiddenItlwm", "BTLEAdvFixup"}:
                 product_name += macos_version[:2]
+            elif product_name == "AirportItlwm-Tahoe":
+                bundle_name = "AirportItlwm"
+            elif product_name == "AirportMtwlm":
+                bundle_name = "AirportMtwlm"
+                if self.utils.parse_darwin_version(macos_version) < self.utils.parse_darwin_version("23.0.0"):
+                    product_name = "AirportMtwlm-Classic"
+            elif product_name == "YYavicWiFi":
+                bundle_name = "YYavicWiFi"
+                product_name = "YYavicWiFi-Tahoe" if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("25.0.0") else "YYavicWiFi-Sequoia"
+            elif product_name == "QwzAirport":
+                product_name = "QwzWifi"
             elif product_name == "AirportRTW89":
                 bundle_name = "AirPort_RTW89"
             elif product_name == "NullArc":

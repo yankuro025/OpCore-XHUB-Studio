@@ -308,6 +308,10 @@ def make_handler(session: UnifiedSession):
                     )
                     self._send_json({"ok": True, "data": res})
 
+                elif path == "/api/kext/auto-optimize":
+                    res = session.auto_optimize_kexts()
+                    self._send_json({"ok": True, "data": res})
+
                 elif path == "/api/settings/unified":
                     if "name" in body and body["name"].strip():
                         session.unified_ssdt_name = body["name"].strip()
@@ -317,6 +321,8 @@ def make_handler(session: UnifiedSession):
                         session.unified_table_id = body["table_id"].strip()[:8]
                     if "clean_usb_kexts" in body:
                         session.clean_usb_kexts_with_xhub = bool(body["clean_usb_kexts"])
+                    if "tidy_efi_kexts" in body:
+                        session.tidy_efi_kexts = bool(body["tidy_efi_kexts"])
                     if "include_xhub" in body:
                         session.xhub_include_in_build = bool(body["include_xhub"])
                     session.enforce_smart_kext_rules()

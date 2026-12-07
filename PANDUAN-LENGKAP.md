@@ -43,77 +43,98 @@ python OpCore-XHUB.py test               # Jalankan seluruh unit test verifikasi
 
 ---
 
-## 2. Alur Utama Pembuatan EFI (Tab 1 – Tab 6)
+## 2. Alur Utama Pembuatan EFI (Panduan Bergambar Tab 1 – Tab 6)
 
 ### Tab 1 — Hardware & macOS *(1× Load untuk Semua Modul)*
-1. **Ambil Hardware Report (Windows):**
-   - Jika belum punya `Report.json`, klik **Export Hardware Report (Windows)** — aplikasi otomatis mengekstrak `SysReport\Report.json` dan seluruh tabel ACPI (`SysReport\ACPI\*.aml`).
-   - Jika sudah punya, klik **Browse Report.json** → pilih `SysReport\Report.json` → klik **Load Report**.
-   - **Otomatis 1× Load:** Memuat `Report.json` sekaligus mengisi **Tab 2 (ACPI)**, **Tab 3 (Kexts)**, **Tab 4 (XHUB USB)**, dan **Tab 5 (PCI Cosmetic)** tanpa perlu load berulang.
+
+![Tab 1 — Hardware & macOS](docs/images/01-hardware-macos.png)
+
+1. **Ambil / Muat Hardware Report:**
+   - **Di Windows:** Jika belum punya `Report.json`, klik **Export Hardware Report (Windows)** — aplikasi otomatis mengekstrak `SysReport\Report.json` dan seluruh tabel ACPI (`SysReport\ACPI\*.aml`).
+   - **Di macOS:** Klik **Scan from This Mac** untuk memindai hardware langsung.
+   - **Dari Mesin Lain / File yang Sudah Ada:** Klik **Browse Report.json** (atau tempel path lalu **Load Report**). Tool otomatis mengisolasi report eksternal agar tidak tercampur ACPI/PCI PC lokal Anda.
+   - **Mode DSDT-Only:** Jika hanya punya `.aml`/`.dsl`, klik **Browse .aml / .dsl** → **Load AML/DSL**.
 2. **Pilih Target Hardware Type:**
    - **`Auto`** — Deteksi otomatis dari `Report.json` / DSDT.
-   - **`Desktop PC`** — Otomatis menonaktifkan & menyembunyikan kext/patch khusus Laptop (`SMCBatteryManager`, `VoodooI2C`, `BrightnessKeys`, `SSDT-PNLF`, dll.).
-   - **`Laptop`** — Mengaktifkan dukungan kext baterai, trackpad, dan backlight.
+   - **`Desktop PC`** — Menonaktifkan & menyembunyikan kext/patch khusus Laptop (`SMCBatteryManager`, `VoodooI2C`, `BrightnessKeys`, `SSDT-PNLF`, dll.).
+   - **`Laptop`** — Mengaktifkan kext baterai, trackpad, dan backlight serta menyembunyikan sensor Desktop (`SMCSuperIO`).
 3. **Pilih Target macOS & SMBIOS:**
-   - Pilih versi macOS target (misalnya **macOS 15 Sequoia** atau **macOS 26 Tahoe**).
-   - Pilih model **SMBIOS** yang sesuai (contoh: `MacPro7,1`, `iMac20,1`, `MacBookPro16,1`).
-4. **Copy SMBIOS dari `config.plist` Lama *(Opsional tapi Sangat Berguna)*:**
-   - Klik **Import SMBIOS from Old `config.plist`** agar `SystemProductName`, `SystemSerialNumber`, `MLB`, `SystemUUID`, dan `ROM` lama Anda tetap dipertahankan (aman untuk Apple ID, iMessage, & FaceTime).
+   - Pilih versi macOS target (misalnya **macOS Sequoia 15** atau **macOS Tahoe 26**).
+   - Pilih model **SMBIOS** yang sesuai (`MacPro7,1`, `iMac20,1`, `MacBookPro16,x`).
+4. **Copy SMBIOS dari `config.plist` Lama *(Opsional)*:**
+   - Klik **Copy SMBIOS from Old `config.plist`** agar `SystemProductName`, `SystemSerialNumber`, `MLB`, `SystemUUID`, dan `ROM` lama tetap dipertahankan.
 
 ---
 
-### Tab 2 — ACPI Patches
-- Patch yang relevan dengan DSDT/SSDT Anda otomatis tercentang (`SSDT-EC`, `SSDT-PLUG-ALT`, `SSDT-RTCAWAC`, `SSDT-USBX`, `SSDT-MCHC`, dll.).
-- **`USBX` vs XHUB USB Mapper (Tidak Konflik):** `USBX` (`Device (USBX)` di `\_SB`) hanya menyuntikkan properti daya/arus USB Apple, sedangkan `SSDT-XHUB` memetakan port di root hub (`RHUB` → `XHUB`, `HUBN` → `HUBX`). Keduanya **saling melengkapi dan aman aktif bersamaan**. Sebaliknya, patch **`USB Reset` harus tetap nonaktif** saat XHUB aktif karena dapat bentrok.
-- Jika Anda mencentang patch yang **tidak cocok dengan DSDT yang dimuat**, aplikasi otomatis menampilkan **peringatan mismatch** agar Anda terhindar dari konflik ACPI.
-- Semua patch yang aktif nanti akan **digabung ke dalam 1 file `SSDT-UNIFIED.aml`**.
+### Tab 2 — ACPI Patches & Unified Single-SSDT
+
+![Tab 2 — ACPI Patches](docs/images/02-acpi-patches.png)
+
+1. **Unified Single-SSDT Settings:**
+   - Semua patch SSDT OpCore + `SSDT-XHUB` + `SSDT-PCICOSM` digabung ke **1 file tunggal `SSDT-UNIFIED.aml`**.
+   - Pastikan **`Include XHUB USB Port Map inside this single unified SSDT`** dan **`Auto-disable conflicting USB kexts`** tercentang.
+   - Pastikan **`Tidy EFI Kexts (prune duplicate/unused PlugIns & disabled Kernel->Add entries)`** tetap aktif agar `EFI/OC/Kexts/` dan `config.plist -> Kernel -> Add` tetap ringkas dan bersih.
+2. **`USBX` vs `USB Reset` dengan XHUB USB Mapper:**
+   - **`USBX` (`SSDT-USBX`) TIDAK konflik** dengan **XHUB USB Mapper** (`SSDT-XHUB`): `USBX` menyuntikkan properti daya/arus USB Apple (`Device (USBX)` di `\_SB`), sedangkan `SSDT-XHUB` memetakan port di root hub (`RHUB` → `XHUB`). Keduanya **saling melengkapi dan aman aktif bersamaan**.
+   - Patch **`USB Reset` harus tetap nonaktif** saat XHUB aktif karena dapat bentrok.
+3. **Validasi DSDT Otomatis:** Patch yang tidak cocok dengan DSDT akan menampilkan peringatan *mismatch*.
 
 ---
 
-### Tab 3 — Kexts *(Sistem 1-Paket & Anti-Konflik)*
-Aplikasi menerapkan dua aturan pengaman otomatis:
-1. **1-Paket Companion Otomatis:** Memilih satu kext otomatis menyalakan seluruh pasangannya, misalnya:
-   - **`WiFiTahoeBridge`** → otomatis menyalakan `Lilu` + `AMFIPass` + `IOSkywalkFamily` + `IO80211FamilyLegacy` + `AirPortBrcmNIC-Tahoe`.
-   - **`WhateverXe`** → otomatis menyalakan `Lilu` + `AMFIPass` (dan boot-args `-allow3d -disablegfxfirmware -igfxdvmt`).
-   - **`NullMothNVIDIA`** / **`NullArc`** → otomatis menyalakan `Lilu` + `AMFIPass`.
-   - **`BrcmPatchRAM3`** / **`IntelBluetoothFirmware`** di macOS 12+ → otomatis menyalakan `BlueToolFixup` dan mematikan injector lama.
-2. **Anti-Konflik Eksklusif:** Kext sejenis **tidak akan pernah aktif bersamaan**:
-   - **GPU:** `WhateverGreen`, `NootRX`, `NootedRed`, `WhateverXe`, `AMDRadeonRDNA4`, `NullArc`, `NullMothNVIDIA` (hanya 1 aktif pada satu waktu).
-   - **Wi-Fi / Bluetooth / LAN / Touchpad / TSC:** Memilih satu driver otomatis mematikan driver pesaingnya.
+### Tab 3 — Kexts *(Otomatis Optimal + Kategori per Device)*
+
+![Tab 3 — Kexts per Device Category](docs/images/03-kexts-categories.png)
+
+1. **Mode Otomatis Optimal *(Ramah Pemula)*:**
+   - Begitu `Report.json` atau `DSDT` dimuat di Tab 1, seluruh kext wajib (`Lilu`, `VirtualSMC`), GPU (`WhateverGreen`/`NootRX`/`NootedRed`), Audio (`AppleALC` + otomatis `SimpleHDA` di macOS 26 Tahoe), Wi-Fi (`ForbiddenItlwm` + `BTLEAdvFixup` / `Broadcom` / `Realtek`), Bluetooth (`BlueToolFixup`), LAN Ethernet, Storage (`NVMeFix`), Sensor, dan aturan anti-konflik otomatis diaktifkan.
+   - Jika sempat mengubah centang manual, klik **`Auto-Optimize (Recommended)`** kapan saja untuk kembali ke setelan paling optimal.
+   - `CPUFriend` (+ `CPUFriendDataProvider`) dan `FeatureUnlock` sengaja bersifat opsional manual; `XHCI-unsupported` otomatis dimatikan saat XHUB aktif (hanya perlu dicentang manual bila controller USB tetap bermasalah).
+2. **Akses Cepat per Kategori Device:**
+   - Gunakan bar pill kategori (**`Semua Kategori`**, **`Aktif Saja`**, **Core / Required**, **Graphics / GPU**, **Audio**, **Wi-Fi**, **Bluetooth**, **Ethernet LAN**, **USB**, **Storage**, **Card Reader**, **Input**, **Sensors (VirtualSMC)**, **CPU / TSC Sync**, **Brand Specific**, **Extras**) atau ketik di kotak **Filter kexts...**.
 
 ---
 
-### Tab 4 — XHUB USB Mapper *(100% Kext-less ACPI USB)*
-1. Setelah `Report.json` atau folder `ACPI` dimuat, klik **Scan Active USB** untuk mendeteksi controller & perangkat USB aktif (`Windows PnP` / `macOS IORegistry` / `Report.json`) dan otomatis menerapkannya ke baris port controller (`Use`, label perangkat, dan `internal` untuk Bluetooth).
-2. **Wajib Verifikasi Fisik Manual:** Tabel ACPI (`DSDT`/`SSDT`) hanya berisi deklarasi firmware OEM, bukan kabel fisik yang terpasang. Uji colok manual perangkat **USB 2.0** (`HSxx`) dan **USB 3.0** (`SSxx`) ke setiap port fisik (1 port USB 3.0 fisik dihitung 2 port), centang **maksimal 15 port** per controller, dan atur tipe konektornya:
-   - `usb2` (`0x00`) = USB 2.0 Type-A
-   - `usb3` (`0x03`) = USB 3.0 Type-A
-   - `typec_sw` / `typec_nosw` (`0x09` / `0x0A`) = USB Type-C
-   - `internal` (`0xFF`) = Internal (Bluetooth / Webcam / RGB Header)
-3. **Simpan & Muat Ulang Mapping (Tidak Perlu Remap Ulang!):**
-   - Klik **Save `ports.json`** → tersimpan permanen di `Saved\ports.json` (tidak akan terhapus saat rebuild EFI).
-   - Di sesi berikutnya, cukup klik **Load Saved `ports.json`** (atau import dari `usb.json` USBToolBox / `USB.plist` USBMap).
-4. Pastikan **Include XHUB in Unified Build** aktif — saat build, `USBX` tetap dipertahankan agar suplai daya USB optimal, sementara `USB Reset`, `USBToolBox`, `UTBMap`, `USBInjectAll`, dan `XhciPortLimit` otomatis diamankan.
+### Tab 4 — XHUB USB Mapper *(Scan USB Aktif + Verifikasi Fisik)*
+
+![Tab 4 — XHUB USB Mapper](docs/images/04-xhub-usb-mapper.png)
+
+![Tab 4 — Tabel Port & Status LIVE](docs/images/04b-xhub-port-table.png)
+
+1. **Pindai & Terapkan Perangkat USB Aktif Otomatis:**
+   - Klik **`Scan Active USB`** untuk membaca controller & perangkat USB yang sedang aktif (`Windows PnP` / `macOS IORegistry` / `Report.json`).
+   - Hasil scan langsung **diterapkan otomatis** ke baris port controller dengan badge **`LIVE`** (kolom **`Use`** tercentang, **`Label / Comment`** terisi nama perangkat, dan Bluetooth otomatis diset ke **`internal`** / `0xFF`).
+2. **Wajib Verifikasi Fisik Manual:**
+   - Tabel ACPI (`DSDT`/`SSDT`) hanya berisi deklarasi firmware OEM, bukan kabel fisik yang benar-benar terpasang. Colokkan perangkat **USB 2.0** (`HSxx`) & **USB 3.0** (`SSxx`) ke setiap port fisik satu per satu, lalu klik **Scan Active USB** (1 port USB 3.0 fisik dihitung 2 port: `HS` + `SS`).
+   - Centang **maksimal 15 port** per controller, lalu atur kolom **`Connector Type (_UPC)`**:
+     - `typea` (`0x00`) = USB 2.0 Type-A
+     - `usb3-a` (`0x03`) = USB 3.0 Type-A
+     - `typec-switch` (`0x09`) / `typec-noswitch` (`0x0A`) = USB Type-C
+     - `internal` (`0xFF`) = Internal (Bluetooth / Webcam / Card Reader / RGB Header)
+   - *Catatan:* Hub mati/kosong disembunyikan otomatis; centang **Show Dormant/Ghost Hubs** bila ingin menampilkannya.
+3. **Simpan & Muat Ulang Mapping:**
+   - Klik **Save ports.json** → tersimpan permanen di `Saved\ports.json` (aman dari overwrite saat build EFI). Di sesi berikutnya tinggal klik **Load Saved ports.json** (atau import `usb.json` / `USB.plist`).
 
 ---
 
 ### Tab 5 — PCI Cosmetic SSDT
-Menampilkan seluruh perangkat PCI agar tampil rapi di **macOS *System Information → PCI*** dengan `AAPL,slot-name` otomatis (`Built-In`, `Slot-1`, `M.2 Slot-1 (NVMe)`, `M.2 Slot-2 (NVMe)`):
-- **Full SSDT (`acpi_dsm`, `acpi_replace`, `acpi_new`, `acpi_xhci_dsm`):** Seluruh perangkat chipset, NVMe, SATA, Wi-Fi, LAN, Audio, SMBus, SPI, SRAM, PLMT, dan USB XHCI masuk bersih ke dalam **`SSDT-UNIFIED.aml`** (melindungi `LPCB` dan menjaga `XHCI` tetap aktif untuk `SSDT-XHUB`).
-- **Safe `DeviceProperties`:** Khusus **HDMI/DP Audio milik GPU diskrit** (`Navi HDMI/DP Audio`) otomatis ditempatkan di 1 entri `DeviceProperties` aman tanpa menyentuh bridge `PEG1` di ACPI.
-- Anda bebas mengedit nama `Model`, `Type`, atau `Slot` langsung di tabel sebelum build.
+
+![Tab 5 — PCI Cosmetic SSDT](docs/images/05-pci-cosmetic.png)
+
+Menampilkan seluruh perangkat PCI agar tampil rapi di **macOS *System Information → PCI*** dengan `AAPL,slot-name` otomatis (`Built-In`, `Slot-1`, `M.2 Slot-1 (NVMe)`, dll.):
+- **Full SSDT (`acpi_dsm`, `acpi_replace`, `acpi_new`, `acpi_xhci_dsm`):** Seluruh perangkat chipset, NVMe (termasuk opsi **NVMe → Apple SSD Controller**), SATA, Wi-Fi, LAN, Audio, dan USB XHCI digabung bersih ke **`SSDT-UNIFIED.aml`**.
+- **Safe `DeviceProperties`:** Khusus **HDMI/DP Audio milik GPU diskrit** (`Navi HDMI/DP Audio`) otomatis ditempatkan di `DeviceProperties` aman tanpa menyentuh bridge `PEG` di ACPI.
+- Anda bebas mengedit `Model`, `Type`, atau `Slot` serta menambahkan **Brand prefix** langsung sebelum build.
 
 ---
 
-### Tab 6 — Build Unified EFI
-1. Periksa ringkasan **Target macOS & SMBIOS**, **Unified ACPI Output (`1 File: SSDT-UNIFIED.aml`)**, dan **USB Mapping Mode**.
-2. Klik **Build Unified OpenCore EFI**.
-3. Aplikasi akan:
-   - Mengunduh/memakai cache OpenCorePkg & Kexts di `OCK_Files/`,
-   - Menggabungkan semua SSDT OpCore + `SSDT-XHUB` + `SSDT-PCICOSM` menjadi **1 file tunggal `Results\EFI\OC\ACPI\SSDT-UNIFIED.aml`** (file `.dsl` sumber tetap disimpan di `Results\ACPI_Sources\`),
-   - Menyusun `Results\EFI\OC\config.plist` dan memvalidasinya.
-4. Periksa panel **BIOS / UEFI Requirements Checklist** dan panel **Post-Install & Driver Guides** (otomatis menyorot panduan pasca-boot jika Anda memakai `WhateverXe`, `AMDRadeonRDNA4`, `NullArc`, `NullMothNVIDIA`, atau `WiFiTahoeBridge`).
-5. Klik **Open Results Folder** untuk mengambil `Results\EFI`.
+### Tab 6 — Build Unified EFI & Post-Install Guides
+
+![Tab 6 — Build Unified EFI](docs/images/06-build-unified-efi.png)
+
+1. Periksa 3 kartu ringkasan: **Target macOS & SMBIOS**, **Unified ACPI Output (`1 File: SSDT-UNIFIED.aml`)**, dan **USB Mapping Mode (`Kext-less ACPI (XHUB)`)**.
+2. Klik **`Build Unified OpenCore EFI`**. Aplikasi otomatis mengunduh OpenCorePkg & Kexts ke `OCK_Files/`, menggabungkan semua SSDT ke **1 file `Results\EFI\OC\ACPI\SSDT-UNIFIED.aml`**, merapikan `EFI/OC/Kexts/` & `config.plist -> Kernel -> Add` (**Tidy EFI Kexts**), serta mengisi checklist **BIOS / UEFI Requirements**.
+3. Periksa panel **Post-Install & Driver Guides** (panduan langkah lanjutan bila memakai driver khusus seperti `WhateverXe`, `AMDRadeonRDNA4`, `NullArc`, `NullMothNVIDIA`, `WiFiTahoeBridge`, `WTLWireless`, `AirportMtwlm`, `QwzWifi`, atau `AirportItlwm-Tahoe`).
+4. Klik **`Open Results Folder`** untuk mengambil `Results\EFI`.
 
 ---
 

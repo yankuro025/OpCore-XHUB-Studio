@@ -258,6 +258,30 @@ kexts = [
         }
     ),
     KextInfo(
+        name="AirportItlwm-Tahoe",
+        description="Intel Wi-Fi (incl. BE200/AX210/AX201/AX211) on macOS Tahoe with AppleVTD & OCLP-CustoMac",
+        category="Wi-Fi",
+        min_darwin_version="25.0.0",
+        max_darwin_version="25.99.99",
+        conflict_group_id="IntelWiFi",
+        requires_kexts=["Lilu", "AMFIPass", "IOSkywalkFamily", "IO80211FamilyLegacy"],
+        allow_force_load=False,
+        github_repo={
+            "owner": "kgp-macPro",
+            "repo": "AirportItlwm-Tahoe"
+        }
+    ),
+    KextInfo(
+        name="AirportMtwlm",
+        description="Experimental native Wi-Fi driver for MediaTek MT7921/MT7922/MT7925 (OpenBSD mwx port)",
+        category="Wi-Fi",
+        min_darwin_version="20.0.0",
+        github_repo={
+            "owner": "HackSucks",
+            "repo": "mtwlm"
+        }
+    ),
+    KextInfo(
         name="ForbiddenItlwm",
         description="Intel Wi-Fi driver with native macOS Wi-Fi interface and AWDL support",
         category="Wi-Fi",
@@ -369,6 +393,49 @@ kexts = [
         github_repo={
             "owner": "hamedafra",
             "repo": "WiFiTahoeBridge"
+        }
+    ),
+    KextInfo(
+        name="WTLWireless",
+        description="Experimental native Wi-Fi & BT driver for MediaTek MT7925 / AMD RZ717 (Sequoia & Tahoe)",
+        category="Wi-Fi",
+        min_darwin_version="24.0.0",
+        github_repo={
+            "owner": "watchthelight-labs",
+            "repo": "WTLWireless"
+        }
+    ),
+    KextInfo(
+        name="YYavicWiFi",
+        description="Experimental native Wi-Fi 6/6E driver for MediaTek MT7922 / RZ616 (Sequoia 15.8.1 & Tahoe 26.7.2)",
+        category="Wi-Fi",
+        min_darwin_version="24.0.0",
+        max_darwin_version="25.99.99",
+        github_repo={
+            "owner": "yusufcanyavic",
+            "repo": "YYavicWiFi"
+        }
+    ),
+    KextInfo(
+        name="QwzWifi",
+        description="Experimental Qualcomm WCN7850 / FastConnect 7800 / NCM865 Wi-Fi driver (HeliPort or QwzAirport)",
+        category="Wi-Fi",
+        min_darwin_version="20.0.0",
+        github_repo={
+            "owner": "f0xeri",
+            "repo": "qwz-macos"
+        }
+    ),
+    KextInfo(
+        name="QwzAirport",
+        description="Native macOS Tahoe Wi-Fi menu front-end for QwzWifi (Qualcomm WCN7850 / NCM865)",
+        category="Wi-Fi",
+        min_darwin_version="25.0.0",
+        max_darwin_version="25.99.99",
+        requires_kexts=["QwzWifi"],
+        github_repo={
+            "owner": "f0xeri",
+            "repo": "qwz-macos"
         }
     ),
     KextInfo(

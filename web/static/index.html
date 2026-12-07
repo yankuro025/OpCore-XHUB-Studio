@@ -196,7 +196,7 @@
             <p>All selected OpCore ACPI patches + XHUB USB Mapping are merged into <strong>ONE single SSDT</strong> (zero mixed .aml files).</p>
           </div>
           <div class="header-actions">
-            <button class="btn btn-primary" id="btn-dsdt-auto-acpi">Auto-Detect from DSDT</button>
+            <button class="btn btn-secondary" id="btn-dsdt-auto-acpi" title="Sinkronkan ulang patch ACPI dari DSDT (sudah otomatis saat load)">Re-Sync from DSDT</button>
           </div>
         </header>
         <div id="dsdt-detect-banner-acpi" class="alert alert-success hidden"></div>
@@ -225,6 +225,10 @@
             <label class="checkbox-label">
               <input type="checkbox" id="chk-clean-usb-kexts" checked />
               Auto-disable conflicting USB kexts (USBToolBox/UTBMap/USBMap) when XHUB is active
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="chk-tidy-efi-kexts" checked />
+              Tidy EFI Kexts (prune duplicate/unused PlugIns &amp; disabled Kernel-&gt;Add entries)
             </label>
             <button class="btn btn-secondary" id="btn-save-unified-settings">Save Settings</button>
           </div>
@@ -255,10 +259,14 @@
             <p>Manage OpenCore kernel extensions. USB mapping kexts are automatically disabled when kext-less XHUB is enabled.</p>
           </div>
           <div class="header-actions">
-            <button class="btn btn-primary" id="btn-dsdt-auto-kext">Auto-Detect from DSDT</button>
+            <button class="btn btn-primary" id="btn-auto-optimize-kexts">Auto-Optimize (Recommended)</button>
+            <button class="btn btn-secondary" id="btn-dsdt-auto-kext" title="Sinkronkan ulang kext dari DSDT (sudah otomatis saat load)">Re-Sync from DSDT</button>
             <input type="text" id="input-kext-search" class="search-input" placeholder="Filter kexts..." />
           </div>
         </header>
+        <div class="alert alert-success" id="kext-beginner-guide">
+          <strong>Mode Otomatis Optimal (Ramah Pemula):</strong> Setelah memuat <code>Report.json</code> atau <code>DSDT</code>, semua kext wajib, driver GPU/Audio/Wi-Fi/LAN/BT, sensor, &amp; aturan anti-konflik langsung aktif otomatis. Klik <strong>Auto-Optimize (Recommended)</strong> kapan saja untuk mengembalikan ke setelan terbaik.
+        </div>
         <div id="dsdt-detect-banner-kext" class="alert alert-success hidden"></div>
 
         <div class="card">
@@ -272,7 +280,8 @@
               <span class="badge" id="kext-count">0 enabled</span>
             </div>
           </div>
-          <div id="kexts-list" class="checklist-grid">
+          <div id="kext-category-tabs" class="kext-cat-tabs" role="tablist" aria-label="Kext Device Categories"></div>
+          <div id="kexts-list" class="kext-groups-wrap">
             <p class="muted">Load a Hardware Report to auto-select required kexts.</p>
           </div>
         </div>

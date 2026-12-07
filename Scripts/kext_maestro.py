@@ -153,7 +153,9 @@ class KextMaestro:
         selected_kexts = ["UTBDefault"]
 
         if "Intel" in hardware_report.get("CPU").get("Manufacturer"):
-            selected_kexts.extend(("SMCProcessor", "SMCSuperIO"))
+            selected_kexts.append("SMCProcessor")
+            if "Laptop" not in hardware_report.get("Motherboard", {}).get("Platform", ""):
+                selected_kexts.append("SMCSuperIO")
 
         if "Laptop" in hardware_report.get("Motherboard").get("Platform") and not "SURFACE" in hardware_report.get("Motherboard").get("Name"):
             selected_kexts.append("SMCBatteryManager")
@@ -202,16 +204,24 @@ class KextMaestro:
             elif usb_id in pci_data.RealtekBluetoothIDs:
                 selected_kexts.extend(
                     ("RealtekBluetoothFirmware", "BlueToolFixup"))
-            elif usb_id in pci_data.BluetoothIDs[-1]:
+            elif usb_id in pci_data.BluetoothIDs and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("21.0.0"):
                 selected_kexts.append("BlueToolFixup")
 
         for network_name, network_props in hardware_report.get("Network", {}).items():
             device_id = network_props.get("Device ID")
 
-            if device_id in pci_data.BroadcomWiFiIDs and self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("23.0.0") and needs_oclp:
-                selected_kexts.append("IOSkywalkFamily")
-                if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("25.0.0"):
-                    selected_kexts.append("AirPortBrcmNIC-Tahoe")
+            if device_id in pci_data.BroadcomWiFiIDs:
+                darwin_parsed = self.utils.parse_darwin_version(macos_version)
+                if self.is_kext_compatible(
+                    self.kexts[kext_data.kext_index_by_name["WiFiTahoeBridge"]],
+                    macos_version,
+                ):
+                    selected_kexts.append("WiFiTahoeBridge")
+                elif darwin_parsed >= self.utils.parse_darwin_version("23.0.0"):
+                    needs_oclp = True
+                    selected_kexts.append("IOSkywalkFamily")
+                    if darwin_parsed >= self.utils.parse_darwin_version("25.0.0"):
+                        selected_kexts.append("AirPortBrcmNIC-Tahoe")
 
             if device_id in pci_data.BroadcomWiFiIDs[:15]:
                 selected_kexts.append("AirportBrcmFixup")
@@ -226,18 +236,30 @@ class KextMaestro:
                     0]
                 native_fork_available = self.is_kext_compatible(
                     self.kexts[kext_data.kext_index_by_name["ForbiddenItlwm"]], macos_version)
+                tahoe_atl_available = self.is_kext_compatible(
+                    self.kexts[kext_data.kext_index_by_name["AirportItlwm-Tahoe"]], macos_version)
+                is_be200 = device_id == "8086-272B"
                 wifi_options = ["AirportItlwm", "itlwm"]
+                if tahoe_atl_available:
+                    if is_be200:
+                        wifi_options.insert(0, "AirportItlwm-Tahoe")
+                    else:
+                        wifi_options.insert(1, "AirportItlwm-Tahoe")
                 if native_fork_available:
-                    wifi_options.insert(0, "ForbiddenItlwm")
+                    wifi_options.insert(1 if (is_be200 and tahoe_atl_available) else 0, "ForbiddenItlwm")
                 print("\033[1;93mNote:\033[0m Intel WiFi devices have {} available kext options:".format(
                     len(wifi_options)))
                 print("")
-                if native_fork_available:
+                if is_be200 and tahoe_atl_available:
+                    print(
+                        "1. \033[1mAirportItlwm-Tahoe\033[0m - Native Wi-Fi (BE200 + AppleVTD, requires OCLP-CustoMac 3.0+)")
+                    print("")
+                elif native_fork_available:
                     print(
                         "1. \033[1mForbiddenItlwm\033[0m - A fork of AirportItlwm that adds AWDL")
                     print("")
                 print("{}. \033[1mAirportItlwm\033[0m - Uses native WiFi settings menu".format(
-                    2 if native_fork_available else 1))
+                    wifi_options.index("AirportItlwm") + 1))
                 print(
                     "   • Provides Handoff, Universal Clipboard, Location Services, Instant Hotspot support")
                 print("   • Supports enterprise-level security")
@@ -252,8 +274,8 @@ class KextMaestro:
                 print("   • No Apple Continuity features and enterprise-level security")
                 print("   • Can connect to Hidden Networks")
                 print("")
-                recommended_option = 1 if native_fork_available or darwin_major < 23 else 2
-                if "Beta" in os_data.get_macos_name_by_darwin(macos_version) and not native_fork_available:
+                recommended_option = 1 if (native_fork_available or (is_be200 and tahoe_atl_available) or darwin_major < 23) else 2
+                if "Beta" in os_data.get_macos_name_by_darwin(macos_version) and not native_fork_available and not (is_be200 and tahoe_atl_available):
                     print(
                         "For unsupported macOS Beta versions, only itlwm is supported.")
                     selected_name = "itlwm"
@@ -268,7 +290,7 @@ class KextMaestro:
                 selected_kexts.append(selected_name)
                 if selected_name == "ForbiddenItlwm":
                     selected_kexts.append("BTLEAdvFixup")
-                elif selected_name == "AirportItlwm" and darwin_major >= 24:
+                elif selected_name == "AirportItlwm-Tahoe" or (selected_name == "AirportItlwm" and darwin_major >= 24):
                     needs_oclp = True
                     selected_kexts.append("IOSkywalkFamily")
             elif device_id in pci_data.AtherosWiFiIDs[:8]:
@@ -284,6 +306,24 @@ class KextMaestro:
                 if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("23.0.0"):
                     needs_oclp = True
                     selected_kexts.append("IOSkywalkFamily")
+            elif device_id in pci_data.MediaTekMT7925WiFiIDs:
+                if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("24.0.0"):
+                    selected_kexts.append("WTLWireless")
+                    if hardware_report.get("Bluetooth"):
+                        selected_kexts.append("BlueToolFixup")
+                elif self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("20.0.0"):
+                    selected_kexts.append("AirportMtwlm")
+            elif device_id in pci_data.MediaTekWiFiIDs:
+                if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("20.0.0"):
+                    selected_kexts.append("AirportMtwlm")
+            elif device_id in pci_data.QualcommWiFiIDs:
+                if self.utils.parse_darwin_version(macos_version) >= self.utils.parse_darwin_version("20.0.0"):
+                    selected_kexts.append("QwzWifi")
+                    if self.is_kext_compatible(
+                        self.kexts[kext_data.kext_index_by_name["QwzAirport"]],
+                        macos_version,
+                    ):
+                        selected_kexts.append("QwzAirport")
             elif device_id in pci_data.IntelI22XIDs:
                 selected_kexts.append("AppleIGC")
             elif device_id in pci_data.AtherosE2200IDs:
@@ -400,7 +440,7 @@ class KextMaestro:
                     if dev_id_short in gpu_data.NullArcDeviceIDs or gpu_props.get("Codename") in ("Phoenix", "Hawk Point"):
                         selected_kexts.extend(("NullArc", "AMFIPass"))
                     else:
-                        selected_kexts.append("NootedRed")
+                        selected_kexts.extend(("NootedRed", "SMCRadeonSensors"))
                 elif "Intel" in gpu_props.get("Manufacturer") and dev_id_short in gpu_data.WhateverXeDeviceIDs:
                     print("\n*** Found {} is Intel {} GPU.".format(gpu_name,
                           gpu_props.get("Codename")))

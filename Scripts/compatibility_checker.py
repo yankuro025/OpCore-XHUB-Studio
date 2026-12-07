@@ -304,6 +304,10 @@ class CompatibilityChecker:
                 min_version = "19.0.0"
             elif device_id in pci_data.AquantiaAqtionIDs:
                 min_version = "21.0.0"
+            elif device_id in pci_data.MediaTekWiFiIDs:
+                min_version = "20.0.0"
+            elif device_id in pci_data.QualcommWiFiIDs:
+                min_version = "20.0.0"
 
             if device_id in set(pci_data.EthernetIDs) | set(pci_data.WirelessUSBIDs):
                 device_props["Compatibility"] = (max_version, min_version)

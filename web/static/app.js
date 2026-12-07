@@ -220,6 +220,8 @@ function renderAcpi() {
   document.getElementById("input-table-id").value = st.unified_ssdt.table_id;
   document.getElementById("chk-include-xhub").checked = !!st.xhub.include_in_build;
   document.getElementById("chk-clean-usb-kexts").checked = !!st.unified_ssdt.clean_usb_kexts;
+  const tidyEl = document.getElementById("chk-tidy-efi-kexts");
+  if (tidyEl) tidyEl.checked = st.unified_ssdt.tidy_efi_kexts !== false;
 
   const patches = st.acpi_patches || [];
   const hidePlatAcpi = document.getElementById("chk-hide-platform-acpi")?.checked ?? true;
@@ -277,6 +279,24 @@ function renderAcpi() {
   });
 }
 
+const KEXT_CATEGORY_META = [
+  { id: "Required", label: "Core / Required" },
+  { id: "Graphics", label: "Graphics / GPU" },
+  { id: "Audio", label: "Audio" },
+  { id: "Wi-Fi", label: "Wi-Fi" },
+  { id: "Bluetooth", label: "Bluetooth" },
+  { id: "Ethernet", label: "Ethernet LAN" },
+  { id: "USB", label: "USB" },
+  { id: "Storage", label: "Storage (NVMe / SATA)" },
+  { id: "Card Reader", label: "Card Reader" },
+  { id: "Input", label: "Input (Touchpad / PS2)" },
+  { id: "VirtualSMC Plugins", label: "Sensors (VirtualSMC)" },
+  { id: "TSC Synchronization", label: "CPU / TSC Sync" },
+  { id: "Brand Specific", label: "Brand Specific" },
+  { id: "Extras", label: "Extras & Power / CPU" },
+];
+let selectedKextCategory = "all";
+
 function renderKexts() {
   const st = appState;
   const q = (document.getElementById("input-kext-search").value || "").toLowerCase();
@@ -299,13 +319,58 @@ function renderKexts() {
     kextBanner.classList.add("hidden");
   }
 
-  const filtered = platformFiltered.filter(
-    (k) => !q || k.name.toLowerCase().includes(q) || (k.description || "").toLowerCase().includes(q)
+  const searchFiltered = platformFiltered.filter(
+    (k) => !q || k.name.toLowerCase().includes(q) || (k.description || "").toLowerCase().includes(q) || (k.category || "").toLowerCase().includes(q)
   );
+
+  // Build ordered category list (known device categories first, any extras fallback at end)
+  const knownIds = new Set(KEXT_CATEGORY_META.map((m) => m.id));
+  const extraIds = [...new Set(platformFiltered.map((k) => k.category || "Extras").filter((c) => !knownIds.has(c)))];
+  const orderedCats = [...KEXT_CATEGORY_META, ...extraIds.map((id) => ({ id, label: id }))];
+
+  // Render category filter pills
+  const tabsEl = document.getElementById("kext-category-tabs");
+  if (tabsEl) {
+    const enabledVisible = searchFiltered.filter((k) => k.checked).length;
+    const pills = [
+      { id: "all", label: "Semua Kategori", count: `${enabledVisible}/${searchFiltered.length}` },
+      { id: "enabled", label: "Aktif Saja", count: String(enabledVisible) },
+      ...orderedCats
+        .map((cat) => {
+          const items = searchFiltered.filter((k) => (k.category || "Extras") === cat.id);
+          if (!items.length) return null;
+          const act = items.filter((k) => k.checked).length;
+          return { id: cat.id, label: cat.label, count: act ? `${act}/${items.length}` : String(items.length) };
+        })
+        .filter(Boolean),
+    ];
+    if (selectedKextCategory !== "all" && selectedKextCategory !== "enabled" && !pills.some((p) => p.id === selectedKextCategory)) {
+      selectedKextCategory = "all";
+    }
+    tabsEl.innerHTML = pills
+      .map(
+        (p) => `
+        <button type="button" class="kext-cat-pill ${selectedKextCategory === p.id ? "active" : ""}" data-kext-cat="${escapeHtml(p.id)}">
+          <span>${escapeHtml(p.label)}</span>
+          <span class="kext-cat-pill-cnt">${escapeHtml(p.count)}</span>
+        </button>`
+      )
+      .join("");
+    tabsEl.querySelectorAll("button[data-kext-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedKextCategory = btn.dataset.kextCat;
+        renderKexts();
+      });
+    });
+  }
+
   const list = document.getElementById("kexts-list");
-  list.innerHTML = filtered
-    .map(
-      (k) => `
+  if (!searchFiltered.length) {
+    list.innerHTML = `<p class="muted">Tidak ada kext yang cocok dengan filter.</p>`;
+    return;
+  }
+
+  const renderCard = (k) => `
       <label class="check-item ${k.checked ? "checked" : ""} ${k.dsdt_warning ? "has-warning" : ""}">
         <input type="checkbox" data-kext-idx="${k.index}" ${k.checked ? "checked" : ""} />
         <div>
@@ -315,9 +380,35 @@ function renderKexts() {
           <small>${escapeHtml(k.description || k.category || "")}</small>
           ${k.dsdt_warning ? `<span class="dsdt-warn-note">⚠ ${escapeHtml(k.dsdt_warning)}</span>` : ""}
         </div>
-      </label>`
-    )
+      </label>`;
+
+  const visibleCats =
+    selectedKextCategory === "all" || selectedKextCategory === "enabled"
+      ? orderedCats
+      : orderedCats.filter((c) => c.id === selectedKextCategory);
+
+  const groupsHtml = visibleCats
+    .map((cat) => {
+      const items = searchFiltered.filter(
+        (k) => (k.category || "Extras") === cat.id && (selectedKextCategory !== "enabled" || k.checked)
+      );
+      if (!items.length) return "";
+      const act = items.filter((k) => k.checked).length;
+      return `
+        <div class="kext-cat-group" data-kext-group="${escapeHtml(cat.id)}">
+          <div class="kext-cat-header">
+            <h4>${escapeHtml(cat.label)}</h4>
+            <span class="badge ${act ? "badge-success" : ""}">${act} / ${items.length} aktif</span>
+          </div>
+          <div class="checklist-grid">
+            ${items.map(renderCard).join("")}
+          </div>
+        </div>`;
+    })
+    .filter(Boolean)
     .join("");
+
+  list.innerHTML = groupsHtml || `<p class="muted">Belum ada kext aktif pada kategori ini.</p>`;
 
   list.querySelectorAll("input[data-kext-idx]").forEach((cb) => {
     cb.addEventListener("change", async () => {
@@ -847,6 +938,15 @@ async function runDsdtAutoDetect(applyPatches, applyKexts) {
 
 document.getElementById("btn-dsdt-auto-acpi").addEventListener("click", () => runDsdtAutoDetect(true, false));
 document.getElementById("btn-dsdt-auto-kext").addEventListener("click", () => runDsdtAutoDetect(false, true));
+document.getElementById("btn-auto-optimize-kexts")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/kext/auto-optimize", "POST", {});
+    await refreshState();
+    showToast(`Auto-Optimize selesai: ${res.data.enabled_count} kext optimal aktif!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
 
 document.getElementById("btn-save-unified-settings").addEventListener("click", async () => {
   try {
@@ -856,6 +956,7 @@ document.getElementById("btn-save-unified-settings").addEventListener("click", a
       table_id: document.getElementById("input-table-id").value,
       include_xhub: document.getElementById("chk-include-xhub").checked,
       clean_usb_kexts: document.getElementById("chk-clean-usb-kexts").checked,
+      tidy_efi_kexts: document.getElementById("chk-tidy-efi-kexts")?.checked ?? true,
     });
     await refreshState();
     showToast("Unified Single-SSDT settings saved.");

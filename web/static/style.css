@@ -267,6 +267,35 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
 .check-item strong { display: block; font-size: 13px; }
 .check-item small { color: var(--muted); font-size: 11.5px; display: block; margin-top: 2px; }
 
+/* Kext Device Categories */
+.kext-cat-tabs {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.kext-cat-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.kext-cat-pill:hover { border-color: color-mix(in srgb, var(--border) 50%, var(--primary)); background: var(--primary-soft); }
+.kext-cat-pill.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.kext-cat-pill .kext-cat-pill-cnt {
+  font-size: 11px; opacity: 0.85; padding: 1px 6px; border-radius: 99px;
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+}
+.kext-cat-pill.active .kext-cat-pill-cnt { background: rgba(255, 255, 255, 0.22); opacity: 1; }
+.kext-groups-wrap { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; }
+.kext-cat-group {
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent); padding: 10px 12px;
+}
+.kext-cat-header {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
+}
+.kext-cat-header h4 { margin: 0; font-size: 13px; font-weight: 700; color: var(--text); }
+
 /* Hardware details */
 .hw-details-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .hw-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; }

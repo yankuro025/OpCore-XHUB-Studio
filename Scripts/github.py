@@ -114,7 +114,10 @@ class Github:
                         "sha256" in dl_low
                         or "tools" in dl_low
                         or "dsym" in dl_low
-                        or dl_low.endswith((".sig", ".bsig", ".dmg", ".sha256", ".txt"))
+                        or "-source." in dl_low
+                        or "_source." in dl_low
+                        or "results." in dl_low
+                        or dl_low.endswith((".sig", ".bsig", ".dmg", ".sha256", ".txt", ".json"))
                         or not ("tlwm" in download_link or ("tlwm" not in download_link and "RESEARCH" not in download_link.upper() and "DEBUG" not in download_link.upper()))
                     ):
                         in_li_block = False
@@ -154,6 +157,15 @@ class Github:
             asset_name += "-unsupported"
         elif "rtsx" in file_name:
             asset_name += "-rtsx"
+        elif "airportitlwm-tahoe" in file_name.lower():
+            asset_name = "AirportItlwm-Tahoe"
+        elif "airportmtwlm" in file_name.lower():
+            asset_name = "AirportMtwlm-Classic" if "classic" in file_name.lower() else "AirportMtwlm"
+        elif "yyavicwifi" in file_name.lower():
+            if "macos26" in file_name.lower():
+                asset_name = "YYavicWiFi-Tahoe"
+            elif "macos15" in file_name.lower():
+                asset_name = "YYavicWiFi-Sequoia"
         elif "RTW89" in file_name:
             asset_name += "_RTW89"
         elif "itlwm" in file_name.lower() or "BTLEAdvFixup" in file_name:

@@ -37,6 +37,8 @@
 
 ## Panduan Pakai
 
+> 📖 **Panduan Bergambar Lengkap (Step-by-Step + Screenshot):** baca **[PANDUAN-LENGKAP.md](PANDUAN-LENGKAP.md)** untuk tutorial visual setiap tab (`docs/images/`).
+
 ### Persyaratan
 - **Python 3.9+** (tanpa `pip install` — 100% Python standard library).
 - **macOS, Windows, atau Linux**.
@@ -120,13 +122,17 @@ Proyek ini dapat terwujud berkat kerja keras para developer dan kontributor open
 - **[Acidanthera](https://github.com/acidanthera)** — `OpenCorePkg`, `ocvalidate`, `macrecovery`, `Lilu`, `VirtualSMC` (+ plugins), `WhateverGreen`, `AppleALC`, `RestrictEvents`, `NVMeFix`, `HibernationFixup`, `BrightnessKeys`, `CpuTscSync`, `RTCMemoryFixup`, `BrcmPatchRAM`, `AirportBrcmFixup`, `VoodooPS2`, `FeatureUnlock`, `CryptexFixup`, `DebugEnhancer`.
 - **[ChefKissInc](https://chefkissinc.github.io/)** — `NootedRed` (AMD Ryzen Vega APU), `NootRX` (AMD Navi 22), `ForgedInvariant`, `SMCRadeonSensors`.
 - **[AMD-OSX — AMD_Vanilla](https://github.com/AMD-OSX/AMD_Vanilla)** — OpenCore kernel patches untuk prosesor AMD Ryzen & Threadripper.
-- **[OpenIntelWireless](https://github.com/OpenIntelWireless)** — `itlwm`, `AirportItlwm`, `IntelBluetoothFirmware`.
+- **[OpenIntelWireless](https://github.com/OpenIntelWireless)**, **[DexterSLamb](https://github.com/DexterSLamb/itlwm)**, **[retropineaple — ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)**, **[kgp-macPro — AirportItlwm-Tahoe](https://github.com/kgp-macPro/AirportItlwm-Tahoe)**, **[Ersiter — Eric-AirportItlwm](https://github.com/Ersiter/Eric-AirportItlwm)** — `itlwm`, `AirportItlwm`, `IntelBluetoothFirmware`, serta dukungan Sonoma/Sequoia/Tahoe & Intel Wi-Fi 7 BE200.
 - **[VoodooI2C](https://github.com/VoodooI2C/VoodooI2C)**, **[VoodooSMBus](https://github.com/VoodooSMBus/VoodooSMBus)**, **[VoodooRMI](https://github.com/VoodooSMBus/VoodooRMI)**, **[AlpsHID](https://github.com/blankmac/AlpsHID)** — Driver touchpad I2C, SMBus, RMI4, dan ALPS.
 - **[1Revenger1 — ECEnabler](https://github.com/1Revenger1/ECEnabler)** — Pembacaan field baterai EC >8-bit tanpa patch DSDT manual.
 - **[hieplpvip — AsusSMC](https://github.com/hieplpvip/AsusSMC)**, **[zhen-zen — YogaSMC](https://github.com/zhen-zen/YogaSMC)**, **[Xiashangning — BigSurface](https://github.com/Xiashangning/BigSurface)** — Dukungan SMC & hotkey khusus laptop ASUS, Lenovo, dan Microsoft Surface.
-- **[Mieze](https://github.com/Mieze)** — `RealtekRTL8111`, `LucyRTL8125Ethernet`, `IntelMausiEthernet`, `AtherosE2200Ethernet`.
+- **[Mieze](https://github.com/Mieze)**, **[SongXiaoXi — AppleIGC](https://github.com/SongXiaoXi/AppleIGC)** — `RealtekRTL8111`, `LucyRTL8125Ethernet`, `IntelMausiEthernet`, `AtherosE2200Ethernet`, dan `AppleIGC`.
 - **[0xFireWolf — RealtekCardReader](https://github.com/0xFireWolf/RealtekCardReader)** & `RealtekCardReaderFriend`.
-- **[b00t0x — WhateverXe](https://github.com/b00t0x/WhateverXe-Graphics)**, **[RX4Darwin — AMDRadeonRDNA4](https://github.com/RX4Darwin/AMDRadeonRDNA4.kext)**, **[luuumi-dev — NullArc](https://github.com/luuumi-dev/nullarc)**, **[NullMoth — nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)**, **[hamedafra — WiFiTahoeBridge](https://github.com/hamedafra/WiFiTahoeBridge)** — Driver grafis & Wi-Fi eksperimental modern.
+- **[b00t0x — WhateverXe](https://github.com/b00t0x/WhateverXe-Graphics)**, **[RX4Darwin — AMDRadeonRDNA4](https://github.com/RX4Darwin/AMDRadeonRDNA4.kext)**, **[luuumi-dev — NullArc](https://github.com/luuumi-dev/nullarc)**, **[NullMoth — nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)** — Driver grafis eksperimental Intel Xe, AMD RDNA 3/4, dan NVIDIA GTX/RTX.
+- **[laobamac — SimpleBCM & SimpleHDA](https://github.com/laobamac)**, **[hamedafra — WiFiTahoeBridge](https://github.com/hamedafra/WiFiTahoeBridge)** — Driver Wi-Fi Broadcom & Audio rootless macOS Tahoe.
+- **[FranciumOS-org — AirPort_RTW89](https://github.com/FranciumOS-org/AirPort_RTW89)** & **[JoMei9019-real — Feixiao](https://github.com/JoMei9019-real/Feixiao)** — Driver Wi-Fi Realtek `rtw89` & `rtw88` (`RTL8852`/`RTL8922`/`RTL8821CE`).
+- **[watchthelight-labs — WTLWireless](https://github.com/watchthelight-labs/WTLWireless)**, **[HackSucks — AirportMtwlm](https://github.com/HackSucks/mtwlm)**, **[yusufcanyavic — YYavicWiFi](https://github.com/yusufcanyavic/YYavicWiFi)** — Driver Wi-Fi & Bluetooth eksperimental MediaTek (`MT7921`, `MT7922 / RZ616`, `MT7925 / RZ717`).
+- **[f0xeri — qwz-macos](https://github.com/f0xeri/qwz-macos)** — `QwzWifi` & `QwzAirport` untuk Qualcomm FastConnect 7800 (`WCN7850 / NCM865`).
 
 ### Dokumentasi & Referensi DSDT / ACPI
 - **[Dortania — OpenCore Install Guide & Getting Started With ACPI](https://dortania.github.io/Getting-Started-W-ACPI/)** — Panduan rujukan utama OpenCore & ACPI.

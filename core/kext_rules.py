@@ -25,6 +25,8 @@ KEXT_BUNDLES: Dict[str, List[str]] = {
     "SMCRadeonSensors": ["Lilu", "VirtualSMC"],
     "SimpleHDA": ["Lilu", "AppleALC"],
     "WiFiTahoeBridge": ["Lilu", "AMFIPass", "IOSkywalkFamily", "IO80211FamilyLegacy", "AirPortBrcmNIC-Tahoe"],
+    "AirportItlwm-Tahoe": ["Lilu", "AMFIPass", "IOSkywalkFamily", "IO80211FamilyLegacy"],
+    "QwzAirport": ["QwzWifi"],
     "WhateverXe": ["Lilu", "AMFIPass"],
     "AMDRadeonRDNA4": ["Lilu"],
     "NullArc": ["Lilu", "AMFIPass"],
@@ -79,7 +81,8 @@ BT_LEGACY_INJECTORS: Set[str] = {
 # ---------------------------------------------------------------------------
 EXCLUSIVE_GROUPS: Dict[str, Set[str]] = {
     "GPU": {"WhateverGreen", "NootRX", "NootedRed", "WhateverXe", "AMDRadeonRDNA4", "NullArc", "NullMothNVIDIA"},
-    "IntelWiFi": {"AirportItlwm", "ForbiddenItlwm", "itlwm"},
+    "IntelWiFi": {"AirportItlwm", "AirportItlwm-Tahoe", "ForbiddenItlwm", "itlwm"},
+    "MediaTekWiFi": {"WTLWireless", "AirportMtwlm", "YYavicWiFi"},
     "RealtekWiFi": {"AirPort_RTW89", "Feixiao"},
     "BroadcomPatchRAM": {"BrcmPatchRAM2", "BrcmPatchRAM3"},
     "IntelBTPatcher": {"IntelBTPatcher", "BTLEAdvFixup"},
@@ -104,10 +107,12 @@ EXCLUSIVE_GROUPS: Dict[str, Set[str]] = {
 # 3. Exclusive Vendor Families (enabling 1 family disables competing families)
 # ---------------------------------------------------------------------------
 WIFI_FAMILIES: Dict[str, Set[str]] = {
-    "Intel": {"AirportItlwm", "ForbiddenItlwm", "itlwm"},
+    "Intel": {"AirportItlwm", "AirportItlwm-Tahoe", "ForbiddenItlwm", "itlwm"},
     "Broadcom_Simple": {"SimpleBCM", "AirportBrcmFixup"},
-    "Broadcom_Skywalk": {"IOSkywalkFamily", "IO80211FamilyLegacy", "AirPortBrcmNIC-Tahoe", "WiFiTahoeBridge", "AirportBrcmFixup"},
+    "Broadcom_Skywalk": {"AirPortBrcmNIC-Tahoe", "WiFiTahoeBridge", "AirportBrcmFixup"},
     "Realtek": {"AirPort_RTW89", "Feixiao"},
+    "MediaTek": {"WTLWireless", "AirportMtwlm", "YYavicWiFi"},
+    "Qualcomm": {"QwzWifi", "QwzAirport"},
     "Atheros": {"AirPortAtheros40-Tahoe", "corecaptureElCap", "IO80211ElCap"},
 }
 
@@ -195,6 +200,9 @@ def enforce_kext_integrity(
                     for kname in other_set:
                         if kname not in fam_set:
                             _disable(kname)
+                if recently_enabled not in {"AirportItlwm", "AirportItlwm-Tahoe", "AirPort_RTW89", "WiFiTahoeBridge", "AirPortBrcmNIC-Tahoe"}:
+                    for sky_k in ("IOSkywalkFamily", "IO80211FamilyLegacy"):
+                        _disable(sky_k)
                 break
 
         # D. Competing Bluetooth vendor families (only 1 BT vendor stack at a time)
@@ -258,6 +266,13 @@ def enforce_kext_integrity(
         major_darwin = 0
     if major_darwin >= 25 and "AppleALC" in checked_set:
         _enable("SimpleHDA")
+
+    # --- Step 3c: macOS 15+ AirportItlwm Rule ---
+    # AirportItlwm on Sequoia/Tahoe (Darwin >= 24) uses the Ventura bundle with IOSkywalkFamily/IO80211FamilyLegacy/AMFIPass
+    checked_set = {k.name for k in kexts if k.checked}
+    if major_darwin >= 24 and "AirportItlwm" in checked_set:
+        for dep in ("Lilu", "AMFIPass", "IOSkywalkFamily", "IO80211FamilyLegacy"):
+            _enable(dep)
 
     # --- Step 4: Global Sweep for Remaining Same-Type Conflicts (e.g. after auto-detect) ---
     for grp_members in EXCLUSIVE_GROUPS.values():
@@ -382,6 +397,46 @@ ALL_POST_INSTALL_GUIDES: List[Dict[str, object]] = [
         "steps": [
             "Pastikan 1-paket WiFiTahoeBridge aktif (Lilu + AMFIPass + IOSkywalkFamily + IO80211FamilyLegacy + AirPortBrcmNIC-Tahoe + WiFiTahoeBridge otomatis dipilih bersama).",
             "Boot ke macOS Tahoe — tidak perlu OCLP root patch; cek Wi-Fi & AirDrop langsung aktif di Control Center.",
+        ],
+    },
+    {
+        "id": "WTLWireless",
+        "title": "WTLWireless — MediaTek MT7925 / AMD RZ717 Wi-Fi & BT (Sequoia & Tahoe)",
+        "repo": "https://github.com/watchthelight-labs/WTLWireless",
+        "steps": [
+            "Kext eksperimental untuk MediaTek MT7925 (14C3-7925) & AMD RZ717 (14C3-0717). Backup EFI cadangan di USB sebelum memakai di mesin utama.",
+            "Di macOS Tahoe 26 (26.7.1–26.7.3), WTLWirelessNative.kext menampilkan Wi-Fi bawaan di System Settings; pada versi lain berjalan lewat antarmuka Ethernet.",
+            "Bluetooth dari modul yang sama ditangani oleh PlugIn WTLWirelessBt.kext + BlueToolFixup.kext (pastikan port USB BT internal sudah ter-map Internal 0xFF di XHUB).",
+        ],
+    },
+    {
+        "id": "AirportMtwlm",
+        "title": "AirportMtwlm / YYavicWiFi — MediaTek MT7921 & MT7922 / RZ616 (Eksperimental)",
+        "repo": "https://github.com/HackSucks/mtwlm",
+        "steps": [
+            "AirportMtwlm mendukung MediaTek MT7921/MT7921K/MT7922/RZ616/MT7925 via IO80211Controller (2.4/5 GHz).",
+            "Untuk MT7922/RZ616 khusus macOS Sequoia 15.8.1 atau Tahoe 26.7.2, tersedia alternatif YYavicWiFi (https://github.com/yusufcanyavic/YYavicWiFi).",
+            "Kext berstatus eksperimental — selalu simpan backup EFI kerja di USB.",
+        ],
+    },
+    {
+        "id": "QwzWifi",
+        "title": "QwzWifi + QwzAirport — Qualcomm WCN7850 / FastConnect 7800 / NCM865 (Eksperimental)",
+        "repo": "https://github.com/f0xeri/qwz-macos",
+        "steps": [
+            "QwzWifi.kext mendukung Qualcomm WCN7850 (17CB-1107 / NCM865). Pada macOS Tahoe 26.x, QwzAirport.kext otomatis mendampingi agar tampil di menu Wi-Fi bawaan.",
+            "Pada macOS Sequoia atau versi < Tahoe, matikan QwzAirport dan hubungkan Wi-Fi melalui aplikasi HeliPort.",
+            "Port USB Bluetooth WCN7850 tetap perlu dipetakan di XHUB USB Mapping dan selalu simpan EFI cadangan karena driver ini bersifat eksperimental.",
+        ],
+    },
+    {
+        "id": "AirportItlwm-Tahoe",
+        "title": "AirportItlwm-Tahoe — Intel Wi-Fi 7 BE200 / AX210 / AX201 / AX211 (Tahoe + OCLP-CustoMac)",
+        "repo": "https://github.com/kgp-macPro/AirportItlwm-Tahoe",
+        "steps": [
+            "Digunakan otomatis untuk Intel Wi-Fi 7 BE200 (8086-272B) atau mode AppleVTD DMA di macOS Tahoe 26 (DisableIoMapper = false).",
+            "Pasang root patch Ventura Legacy Wireless menggunakan OCLP-CustoMac 3.0.0+ di dalam macOS setelah boot.",
+            "Jika memakai BE200 di macOS 15 Sequoia, alternatif rilis tersedia di https://github.com/Ersiter/Eric-AirportItlwm.",
         ],
     },
 ]

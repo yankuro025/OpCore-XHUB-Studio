@@ -108,6 +108,7 @@ class UnifiedSession:
         self.unified_oem_id: str = "OCXH"
         self.unified_table_id: str = "UNIFIED"
         self.clean_usb_kexts_with_xhub: bool = True
+        self.tidy_efi_kexts: bool = True
         self.manual_xhci_unsupported: bool = False
 
         # PCI Cosmetic SSDT state (ported from PCIDevice.swift, zero-conflict ACPI _DSM)
@@ -242,7 +243,14 @@ class UnifiedSession:
 
         report_path = self.sysreport_dir / "Report.json"
         acpi_dir = self.sysreport_dir / "ACPI"
-        return self.load_hardware_report(str(report_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
+        res = self.load_hardware_report(str(report_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
+        if self.xhub_all_controllers:
+            try:
+                self.scan_xhub_live_usb(live_os=True)
+                res["state"] = self.get_state_summary()
+            except Exception as exc:
+                self.log(f"Auto Live USB scan warning: {exc}")
+        return res
 
     def export_hardware_report_macos(self) -> Dict[str, Any]:
         if sys.platform != "darwin":
@@ -251,7 +259,14 @@ class UnifiedSession:
         self.log(f"Scanning live macOS hardware -> {out_path}")
         macos_scanner.scan_macos_hardware_report(output_path=out_path)
         acpi_dir = self.sysreport_dir / "ACPI"
-        return self.load_hardware_report(str(out_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
+        res = self.load_hardware_report(str(out_path), acpi_dir=str(acpi_dir) if acpi_dir.is_dir() else None)
+        if self.xhub_all_controllers:
+            try:
+                self.scan_xhub_live_usb(live_os=True)
+                res["state"] = self.get_state_summary()
+            except Exception as exc:
+                self.log(f"Auto Live USB scan warning: {exc}")
+        return res
 
     def export_hardware_report_system(self) -> Dict[str, Any]:
         if os.name == "nt":
@@ -359,8 +374,10 @@ class UnifiedSession:
                 xhub_active=self.xhub_include_in_build,
                 platform_override=self._platform_override(),
             )
+            self._apply_dsdt_signals(apply_patches=True, apply_kexts=True, merge_mode=True)
             self.scan_brightness_from_dsdt()
         self.enforce_smart_kext_rules()
+        self._prune_platform_mismatched_kexts()
 
         self.log(f"Loaded hardware report: {norm_path}")
         return {
@@ -403,6 +420,7 @@ class UnifiedSession:
             )
 
         self.enforce_smart_kext_rules()
+        self._prune_platform_mismatched_kexts()
         self.refresh_pci_cosmetic_from_report()
         return self.get_state_summary()
 
@@ -623,6 +641,49 @@ class UnifiedSession:
             self.log(f"Kext konflik/tipe sama dimatikan otomatis: {', '.join(res['auto_disabled'])}")
         return res
 
+    def _prune_platform_mismatched_kexts(self) -> List[str]:
+        eff = self.effective_platform()
+        removed: List[str] = []
+        if eff == "Desktop":
+            for idx, k in enumerate(self.k.kexts):
+                if k.name in self.LAPTOP_ONLY_KEXTS and k.checked:
+                    self.k.uncheck_kext(idx)
+                    removed.append(k.name)
+        elif eff == "Laptop":
+            for idx, k in enumerate(self.k.kexts):
+                if k.name in self.DESKTOP_ONLY_KEXTS and k.checked:
+                    self.k.uncheck_kext(idx)
+                    removed.append(k.name)
+        return removed
+
+    def auto_optimize_kexts(self) -> Dict[str, Any]:
+        """Reset and auto-select the optimal kext set for loaded hardware/DSDT & target macOS."""
+        if not self.hardware_report and not self.dsdt_analysis:
+            raise xhub.UserError("Load a Hardware Report or DSDT (.aml/.dsl) first.")
+        target_ver = self.macos_version or self.suggested_macos_version or "24.99.99"
+        if self.hardware_report:
+            with self._headless_io():
+                if not self.customized_hardware:
+                    self.customized_hardware, self.disabled_devices, self.needs_oclp = self.h.hardware_customization(
+                        self.hardware_report, target_ver
+                    )
+                if not self.smbios_model:
+                    self.smbios_model = self.s.select_smbios_model(self.customized_hardware, target_ver)
+                self.needs_oclp = self.k.select_required_kexts(
+                    self.customized_hardware, target_ver, self.needs_oclp, self.ac.patches
+                )
+                self.s.smbios_specific_options(
+                    self.customized_hardware, self.smbios_model, target_ver, self.ac.patches, self.k
+                )
+            self.enforce_smart_kext_rules()
+            self._prune_platform_mismatched_kexts()
+        else:
+            self.apply_dsdt_auto_detection(apply_patches=False, apply_kexts=True)
+            self._prune_platform_mismatched_kexts()
+        enabled_names = [k.name for k in self.k.kexts if k.checked]
+        self.log(f"Auto-Optimize Kexts: {len(enabled_names)} kext optimal aktif.")
+        return {"enabled_count": len(enabled_names), "enabled_kexts": enabled_names, "state": self.get_state_summary()}
+
     def toggle_kext(self, index: int, checked: Optional[bool] = None, force_load: bool = False) -> Dict[str, Any]:
         if not (0 <= index < len(self.k.kexts)):
             raise xhub.UserError("Invalid Kext index.")
@@ -634,7 +695,7 @@ class UnifiedSession:
         rule_changes = {"auto_enabled": [], "auto_disabled": []}
         if want:
             self.k.check_kext(index, self.macos_version or "24.99.99", force_load=force_load)
-            rule_changes = self.enforce_smart_kext_rules(recently_enabled=kext.name)
+            rule_changes = self.enforce_smart_kext_rules(recently_enabled=kext.name if kext.checked else None)
             warning = check_kext_relevance(
                 kext.name,
                 self.dsdt_analysis,
@@ -655,31 +716,43 @@ class UnifiedSession:
             "auto_disabled": rule_changes["auto_disabled"],
         }
 
-    def apply_dsdt_auto_detection(
+    def _apply_dsdt_signals(
         self,
         apply_patches: bool = True,
         apply_kexts: bool = True,
+        merge_mode: bool = False,
     ) -> Dict[str, Any]:
-        """Auto-select ACPI Patches and/or Kexts directly from loaded DSDT/SSDT tables."""
-        if not self.xhub_sources:
-            raise xhub.UserError("Load an ACPI folder or DSDT/SSDT first (Tab 4 or via Report.json).")
-
+        """Apply or merge DSDT/SSDT signals into ACPI Patches & Kexts automatically."""
         analysis = analyze_dsdt_sources(
             self.xhub_sources,
             xhub_active=self.xhub_include_in_build,
             platform_override=self._platform_override(),
         )
         self.dsdt_analysis = analysis
+        eff_plat = self.effective_platform()
 
         if apply_patches:
             wanted_patches = set(analysis["acpi_patches"].keys())
+            if self.smbios_model and "MacPro" in self.smbios_model:
+                wanted_patches.discard("MCHC")
+            if self.xhub_include_in_build and self.xhub_all_controllers:
+                wanted_patches.discard("USB Reset")
+            if eff_plat == "Desktop":
+                wanted_patches -= self.LAPTOP_ONLY_PATCHES
             for p in self.ac.patches:
-                p.checked = p.name in wanted_patches
+                if merge_mode:
+                    if p.name in wanted_patches:
+                        p.checked = True
+                else:
+                    p.checked = p.name in wanted_patches
+            if self.xhub_include_in_build and self.xhub_all_controllers:
+                for p in self.ac.patches:
+                    if p.name == "USB Reset":
+                        p.checked = False
 
         if apply_kexts:
             target_ver = self.macos_version or "24.99.99"
-            # If Report.json is loaded, run OpCore's full PCI-aware kext selection first!
-            if self.customized_hardware and self.macos_version:
+            if not merge_mode and self.customized_hardware and self.macos_version:
                 with self._headless_io():
                     self.needs_oclp = self.k.select_required_kexts(
                         self.customized_hardware, self.macos_version, self.needs_oclp, self.ac.patches
@@ -689,20 +762,14 @@ class UnifiedSession:
                             self.customized_hardware, self.smbios_model, self.macos_version, self.ac.patches, self.k
                         )
 
-            # In DSDT-only mode (no Report.json), clear stale kexts from any previous DSDT first
-            # so conflict groups (e.g. WhateverGreen -> NootedRed, VoodooI2CELAN -> VoodooI2CHID)
-            # never block the new DSDT's auto-detected kexts!
-            if not self.hardware_report:
+            if not self.hardware_report and not merge_mode:
                 for idx in range(len(self.k.kexts)):
                     self.k.uncheck_kext(idx)
 
-            # Merge in DSDT-detected kexts without overriding already-selected conflict groups
             active_groups = {
                 k.conflict_group_id for k in self.k.kexts if k.checked and k.conflict_group_id
             }
             wanted_kexts = set(analysis["kexts"].keys())
-            # When Report.json is loaded, trust its exact PCI Vendor/Device IDs for Wi-Fi, BT, LAN & GPU
-            # instead of adding DSDT onboard stubs (like unused CNVW / GLAN on desktop boards).
             if self.hardware_report:
                 wanted_kexts -= {
                     "itlwm",
@@ -718,6 +785,10 @@ class UnifiedSession:
                 wanted_kexts.add("SMCRadeonSensors")
             for idx, k in enumerate(self.k.kexts):
                 if k.name in wanted_kexts:
+                    if eff_plat == "Desktop" and k.name in self.LAPTOP_ONLY_KEXTS:
+                        continue
+                    if eff_plat == "Laptop" and k.name in self.DESKTOP_ONLY_KEXTS:
+                        continue
                     if k.conflict_group_id and k.conflict_group_id in active_groups and not k.checked:
                         continue
                     ok = self.k.check_kext(idx, target_ver, force_load=False)
@@ -727,6 +798,23 @@ class UnifiedSession:
                         active_groups.add(k.conflict_group_id)
 
             self.enforce_smart_kext_rules()
+            self._prune_platform_mismatched_kexts()
+        return analysis
+
+    def apply_dsdt_auto_detection(
+        self,
+        apply_patches: bool = True,
+        apply_kexts: bool = True,
+    ) -> Dict[str, Any]:
+        """Auto-select ACPI Patches and/or Kexts directly from loaded DSDT/SSDT tables."""
+        if not self.xhub_sources:
+            raise xhub.UserError("Load an ACPI folder or DSDT/SSDT first (Tab 4 or via Report.json).")
+
+        analysis = self._apply_dsdt_signals(
+            apply_patches=apply_patches,
+            apply_kexts=apply_kexts,
+            merge_mode=False,
+        )
 
         self.log(
             f"DSDT Auto-Detect ({analysis['platform']}): selected "
@@ -811,7 +899,7 @@ class UnifiedSession:
                     self.smbios_model = "MacBookPro16,1" if is_lap else "iMac20,1"
             self.apply_dsdt_auto_detection(apply_patches=True, apply_kexts=True)
         else:
-            self.enforce_smart_kext_rules()
+            self._apply_dsdt_signals(apply_patches=True, apply_kexts=True, merge_mode=True)
 
         # Also feed OpCore's ACPIGuru with the newly loaded ACPI table/folder
         if resolved[0].exists():
@@ -821,10 +909,20 @@ class UnifiedSession:
             except Exception:
                 pass
 
-        # Automatically populate PCI Cosmetic from Report.json, Windows PnP, or DSDT itself
+        # Automatically populate PCI Cosmetic from Report.json, local SysReport Windows PnP, or DSDT itself
+        is_local_acpi = False
+        try:
+            sysrep_resolved = self.sysreport_dir.resolve()
+            is_local_acpi = any(
+                p.resolve() == sysrep_resolved or sysrep_resolved in p.resolve().parents
+                for p in resolved
+            )
+        except OSError:
+            is_local_acpi = False
+
         if self.org_hardware_report:
             self.refresh_pci_cosmetic_from_report()
-        elif os.name == "nt" and not self.pci_cosmetic_devices:
+        elif os.name == "nt" and is_local_acpi and not self.pci_cosmetic_devices:
             try:
                 self.scan_windows_pci_cosmetic()
             except Exception as exc:
@@ -1853,6 +1951,16 @@ class UnifiedSession:
             if xhub_active_in_build:
                 config_data.setdefault("Kernel", {}).setdefault("Quirks", {})["XhciPortLimit"] = False
 
+            # Tidy EFI/OC/Kexts & config.plist -> Kernel -> Add (remove disabled/duplicate/out-of-range PlugIns)
+            tidy_stats = {"pruned_entries": 0, "pruned_folders": 0, "kept_entries": len(config_data.get("Kernel", {}).get("Add", []))}
+            if self.tidy_efi_kexts:
+                tidy_stats = self._tidy_efi_kexts(config_data, Path(kexts_directory))
+                if tidy_stats["pruned_entries"] or tidy_stats["pruned_folders"]:
+                    self.log(
+                        f"Tidy EFI Kexts: pruned {tidy_stats['pruned_entries']} unused/duplicate Kernel->Add entry(ies) "
+                        f"and {tidy_stats['pruned_folders']} unused PlugIn folder(s); {tidy_stats['kept_entries']} active."
+                    )
+
             self.u.write_file(str(config_file), config_data)
 
             # Step 8: Clean up unused drivers/resources/tools
@@ -1866,6 +1974,7 @@ class UnifiedSession:
                 "merged_ssdts": merged_sources,
                 "xhub_included": xhub_active_in_build,
                 "xhub_renames": xhub_renames,
+                "tidy_kexts": tidy_stats,
                 "bios_requirements": self.check_bios_requirements(),
                 "motherboard": self.customized_hardware.get("Motherboard", {}).get("Name", "Unknown"),
                 "smbios": self.smbios_model,
@@ -1927,6 +2036,87 @@ class UnifiedSession:
                     os.remove(fp)
             except OSError:
                 pass
+
+    def _tidy_efi_kexts(self, config_data: dict, kexts_dir: Path) -> Dict[str, int]:
+        """
+        Keep EFI/OC/Kexts and config.plist -> Kernel -> Add compact and clean:
+          - Remove Enabled=False entries (e.g. duplicate VoodooInput.kext or disabled injectors)
+          - Remove nested PlugIns outside target macOS MinKernel/MaxKernel (e.g. Brcm4360 <= 19.99.99)
+          - Prune redundant VoodooPS2Mouse/VoodooPS2Trackpad plugins when I2C/SMBus/RMI is active
+          - Delete pruned PlugIns folders (and orphaned root .kext folders) from disk
+        """
+        kernel_add = list((config_data.get("Kernel") or {}).get("Add") or [])
+        if not kernel_add:
+            return {"pruned_entries": 0, "pruned_folders": 0, "kept_entries": 0}
+
+        target_ver = self.macos_version or "24.99.99"
+        try:
+            target_tuple = self.u.parse_darwin_version(target_ver)
+        except Exception:
+            target_tuple = None
+
+        active_kext_names = {k.name for k in self.k.kexts if k.checked}
+        has_dedicated_touchpad = bool(active_kext_names & {"VoodooI2C", "VoodooSMBus", "VoodooRMI"})
+
+        kept_entries: List[dict] = []
+        pruned_paths: List[str] = []
+
+        for entry in kernel_add:
+            if not isinstance(entry, dict):
+                continue
+            bpath = str(entry.get("BundlePath") or "").replace("\\", "/").strip("/")
+            enabled = bool(entry.get("Enabled", True))
+            is_plugin = "/Contents/PlugIns/" in bpath
+
+            drop = not enabled
+            if not drop and is_plugin and target_tuple is not None:
+                min_k = str(entry.get("MinKernel") or "").strip()
+                max_k = str(entry.get("MaxKernel") or "").strip()
+                try:
+                    if min_k and target_tuple < self.u.parse_darwin_version(min_k):
+                        drop = True
+                    if max_k and target_tuple > self.u.parse_darwin_version(max_k):
+                        drop = True
+                except Exception:
+                    pass
+
+            if not drop and is_plugin and has_dedicated_touchpad:
+                if bpath.startswith("VoodooPS2Controller.kext/Contents/PlugIns/"):
+                    plugin_leaf = bpath.rsplit("/", 1)[-1]
+                    if plugin_leaf in ("VoodooPS2Mouse.kext", "VoodooPS2Trackpad.kext"):
+                        drop = True
+
+            if drop:
+                if bpath:
+                    pruned_paths.append(bpath)
+            else:
+                kept_entries.append(entry)
+
+        config_data.setdefault("Kernel", {})["Add"] = kept_entries
+
+        kept_norm = {str(e.get("BundlePath") or "").replace("\\", "/").strip("/") for e in kept_entries}
+        pruned_folders = 0
+        if kexts_dir.is_dir():
+            # Prune deeper plugin paths first, then orphaned top-level bundles
+            for bpath in sorted(set(pruned_paths), key=lambda s: s.count("/"), reverse=True):
+                if any(k == bpath or k.startswith(bpath + "/") for k in kept_norm):
+                    continue
+                target = kexts_dir / Path(*bpath.split("/"))
+                if target.is_dir():
+                    try:
+                        shutil.rmtree(target)
+                        pruned_folders += 1
+                        parent_plugins = target.parent
+                        if parent_plugins.name == "PlugIns" and not any(parent_plugins.iterdir()):
+                            parent_plugins.rmdir()
+                    except OSError:
+                        pass
+
+        return {
+            "pruned_entries": len(kernel_add) - len(kept_entries),
+            "pruned_folders": pruned_folders,
+            "kept_entries": len(kept_entries),
+        }
 
     # ------------------------------------------------------------------
     # State Serialization for GUI & CLI
@@ -2082,6 +2272,7 @@ class UnifiedSession:
                 "oem_id": self.unified_oem_id,
                 "table_id": self.unified_table_id,
                 "clean_usb_kexts": self.clean_usb_kexts_with_xhub,
+                "tidy_efi_kexts": self.tidy_efi_kexts,
             },
             "bios_requirements": self.check_bios_requirements(),
             "post_install_guides": get_post_install_guides({k.name for k in self.k.kexts if k.checked}),

@@ -1514,6 +1514,319 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
             finally:
                 pci_cosmetic.scan_windows_pci_devices = orig_win_scan
 
+    def test_auto_optimize_kexts_and_platform_sensor_rules(self):
+        from Scripts import kext_maestro
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            laptop_report = root / "laptop_report.json"
+            laptop_report.write_text(json.dumps({
+                "Motherboard": {"Name": "ASUS ROG Laptop", "Chipset": "HM570", "Platform": "Laptop"},
+                "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+                "CPU": {"Processor Name": "Intel Core i7-11800H", "Manufacturer": "Intel", "Codename": "Tiger Lake", "Core Count": "8", "CPU Count": "1", "SIMD Features": "SSE4.2"},
+                "GPU": {"Intel UHD Graphics": {"Manufacturer": "Intel", "Device Type": "Integrated GPU", "Device ID": "8086-9A60", "Codename": "Tiger Lake", "PCI Path": "PciRoot(0x0)/Pci(0x2,0x0)"}},
+                "Network": {},
+                "Input": {},
+                "Storage Controllers": {},
+                "USB Controllers": {"USB": {"ACPI Path": "\\_SB.PC00.XHCI", "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)", "Device ID": "8086-43ED", "Bus Type": "PCI"}},
+            }), encoding="utf-8")
+
+            session = UnifiedSession(root_dir=root)
+            session.load_hardware_report(str(laptop_report))
+            idx = kext_maestro.kext_data.kext_index_by_name
+
+            # Intel Laptop must auto-enable SMCProcessor + SMCBatteryManager, NEVER Desktop-only SMCSuperIO
+            self.assertTrue(session.k.kexts[idx["SMCProcessor"]].checked)
+            self.assertTrue(session.k.kexts[idx["SMCBatteryManager"]].checked)
+            self.assertFalse(session.k.kexts[idx["SMCSuperIO"]].checked)
+
+            # Corrupt manual kext selections (uncheck SMCProcessor, turn on SMCSuperIO)
+            session.toggle_kext(idx["SMCProcessor"], False)
+            session.toggle_kext(idx["SMCSuperIO"], True)
+            self.assertFalse(session.k.kexts[idx["SMCProcessor"]].checked)
+            self.assertTrue(session.k.kexts[idx["SMCSuperIO"]].checked)
+
+            # Auto-Optimize restores optimal kext set via API & session
+            httpd = start_desktop_server(session, port=0, open_window=False)
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/", timeout=5) as r:
+                    html = r.read().decode("utf-8")
+                    self.assertIn('id="btn-auto-optimize-kexts"', html)
+                    self.assertIn('id="kext-beginner-guide"', html)
+                    self.assertIn('id="kext-category-tabs"', html)
+
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/kext/auto-optimize",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as r:
+                    resp = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(resp["ok"])
+                    self.assertGreater(resp["data"]["enabled_count"], 0)
+                self.assertTrue(session.k.kexts[idx["SMCProcessor"]].checked)
+                self.assertFalse(session.k.kexts[idx["SMCSuperIO"]].checked)
+
+                # Switching to an incompatible mutual-exclusion peer must NOT orphan the working active kext
+                session.macos_version = "24.99.99"
+                session.toggle_kext(idx["BrcmPatchRAM3"], True)
+                session.toggle_kext(idx["BrcmPatchRAM2"], True)
+                self.assertTrue(session.k.kexts[idx["BrcmPatchRAM3"]].checked)
+                self.assertFalse(session.k.kexts[idx["BrcmPatchRAM2"]].checked)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_tidy_efi_kexts_prunes_disabled_duplicates_and_unused_plugins(self):
+        from Scripts import kext_maestro
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = UnifiedSession(root_dir=root)
+            session.macos_version = "25.99.99"
+            idx = kext_maestro.kext_data.kext_index_by_name
+            session.k.kexts[idx["VoodooI2C"]].checked = True
+
+            kexts_dir = root / "Results" / "EFI" / "OC" / "Kexts"
+            for rel in (
+                "Lilu.kext",
+                "VoodooI2C.kext/Contents/PlugIns/VoodooInput.kext",
+                "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext",
+                "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext",
+                "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Trackpad.kext",
+                "VoodooPS2Controller.kext/Contents/PlugIns/VoodooInput.kext",
+                "AirportBrcmFixup.kext/Contents/PlugIns/AirPortBrcm4360_Injector.kext",
+            ):
+                (kexts_dir / rel).mkdir(parents=True, exist_ok=True)
+
+            cfg = {
+                "Kernel": {
+                    "Add": [
+                        {"BundlePath": "Lilu.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooI2C.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooI2C.kext/Contents/PlugIns/VoodooInput.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooPS2Controller.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Trackpad.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "VoodooPS2Controller.kext/Contents/PlugIns/VoodooInput.kext", "Enabled": False, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "AirportBrcmFixup.kext", "Enabled": True, "MinKernel": "", "MaxKernel": ""},
+                        {"BundlePath": "AirportBrcmFixup.kext/Contents/PlugIns/AirPortBrcm4360_Injector.kext", "Enabled": True, "MinKernel": "", "MaxKernel": "19.99.99"},
+                    ]
+                }
+            }
+
+            stats = session._tidy_efi_kexts(cfg, kexts_dir)
+            self.assertEqual(stats["pruned_entries"], 4)
+            self.assertEqual(stats["pruned_folders"], 4)
+            self.assertEqual(stats["kept_entries"], 6)
+
+            kept_paths = [e["BundlePath"] for e in cfg["Kernel"]["Add"]]
+            self.assertIn("VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext", kept_paths)
+            self.assertNotIn("VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext", kept_paths)
+            self.assertNotIn("VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Trackpad.kext", kept_paths)
+            self.assertNotIn("VoodooPS2Controller.kext/Contents/PlugIns/VoodooInput.kext", kept_paths)
+            self.assertNotIn("AirportBrcmFixup.kext/Contents/PlugIns/AirPortBrcm4360_Injector.kext", kept_paths)
+
+            self.assertTrue((kexts_dir / "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext").is_dir())
+            self.assertFalse((kexts_dir / "VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext").exists())
+            self.assertFalse((kexts_dir / "AirportBrcmFixup.kext/Contents/PlugIns/AirPortBrcm4360_Injector.kext").exists())
+
+    def test_full_zero_click_automation_on_single_report_or_dsdt_load(self):
+        from Scripts import kext_maestro
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # External Report.json WITHOUT ACPI folder initially, plus separate DSDT with ASUS ATK0100 + USB
+            rep = root / "Laptop" / "Report.json"
+            rep.parent.mkdir(parents=True)
+            rep.write_text(json.dumps({
+                "Motherboard": {"Name": "ROG STRIX LAPTOP", "Chipset": "HM570", "Platform": "Laptop"},
+                "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+                "CPU": {"Processor Name": "Intel Core i7-11800H", "Manufacturer": "Intel", "Codename": "Tiger Lake", "Core Count": "8", "CPU Count": "1", "SIMD Features": "SSE4.2"},
+                "GPU": {"Intel UHD Graphics": {"Manufacturer": "Intel", "Device Type": "Integrated GPU", "Device ID": "8086-9A60", "Codename": "Tiger Lake", "PCI Path": "PciRoot(0x0)/Pci(0x2,0x0)"}},
+                "Network": {},
+                "Input": {},
+                "Storage Controllers": {},
+                "USB Controllers": {"USB": {"ACPI Path": "\\_SB.PC00.XHCI", "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)", "Device ID": "8086-43ED", "Bus Type": "PCI"}},
+            }), encoding="utf-8")
+
+            dsdt_file = root / "Laptop" / "CustomDSDT.dsl"
+            dsdt_file.write_text(
+                'DefinitionBlock ("", "DSDT", 2, "OEM", "ASUSLPT", 0x00000001)\n'
+                "{\n"
+                "    Scope (_SB)\n"
+                "    {\n"
+                "        Device (PCI0)\n"
+                "        {\n"
+                "            Name (_ADR, Zero)\n"
+                "            Device (XHC)\n"
+                "            {\n"
+                "                Name (_ADR, 0x00140000)\n"
+                "                Device (RHUB)\n"
+                "                {\n"
+                "                    Name (_ADR, Zero)\n"
+                "                    Device (HS01)\n"
+                "                    {\n"
+                "                        Name (_ADR, 0x01)\n"
+                "                        Method (_UPC, 0, NotSerialized) { Return (Package (0x04) { 0xFF, 0x03, Zero, Zero }) }\n"
+                "                    }\n"
+                "                }\n"
+                "            }\n"
+                '            Device (ATK) { Name (_HID, "ATK0100") }\n'
+                '            Device (TPD0) { Name (_HID, "ELAN1200") }\n'
+                "        }\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            session = UnifiedSession(root_dir=root)
+            session.load_hardware_report(str(rep))
+            # Now load custom DSDT WITHOUT clicking Auto-Detect from DSDT manually
+            session.load_xhub_acpi([str(dsdt_file)], allow_no_usb=True)
+
+            idx = kext_maestro.kext_data.kext_index_by_name
+            # ACPI, Kexts (including DSDT-only ELAN touchpad), XHUB, and PCI Cosmetic all populated automatically
+            self.assertGreater(sum(1 for p in session.ac.patches if p.checked), 0)
+            self.assertFalse(next(p for p in session.ac.patches if p.name == "USB Reset").checked)
+            self.assertTrue(session.k.kexts[idx["VoodooI2CELAN"]].checked)
+            self.assertTrue(session.k.kexts[idx["VoodooI2C"]].checked)
+            self.assertGreaterEqual(len(session.xhub_all_controllers), 1)
+            self.assertGreaterEqual(len(session.pci_cosmetic_devices), 1)
+
+    def test_broadcom_wifi_and_apple_bt_auto_detection(self):
+        from Scripts import kext_maestro
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rep = root / "Report.json"
+            rep.write_text(json.dumps({
+                "Motherboard": {"Name": "B550M", "Chipset": "HM570", "Platform": "Desktop"},
+                "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+                "CPU": {"Processor Name": "Intel Core i5-11400", "Manufacturer": "Intel", "Codename": "Rocket Lake", "Core Count": "6", "CPU Count": "1", "SIMD Features": "SSE4.2"},
+                "GPU": {"Intel UHD Graphics": {"Manufacturer": "Intel", "Device Type": "Integrated GPU", "Device ID": "8086-9A60", "Codename": "Tiger Lake", "PCI Path": "PciRoot(0x0)/Pci(0x2,0x0)"}},
+                "Network": {"Broadcom 802.11ac Network Adapter": {"Bus Type": "PCI", "Device ID": "14E4-43A0", "Subsystem ID": "0117106B"}},
+                "Bluetooth": {"Apple Broadcom Built-in Bluetooth": {"Bus Type": "USB", "Device ID": "05AC-828D"}},
+                "Input": {},
+                "Storage Controllers": {"NVMe": {"Bus Type": "PCI", "Device ID": "144D-A808", "Disk Drives": ["Samsung SSD 970"]}},
+                "USB Controllers": {"USB": {"ACPI Path": "\\_SB.PC00.XHC0", "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)", "Device ID": "1022-43EC", "Bus Type": "PCI"}},
+            }), encoding="utf-8")
+
+            session = UnifiedSession(root_dir=root)
+            session.load_hardware_report(str(rep))
+            idx = kext_maestro.kext_data.kext_index_by_name
+
+            # On Tahoe (25.99.99): WiFiTahoeBridge 1-package + BlueToolFixup without firmware uploaders
+            for kname in ("WiFiTahoeBridge", "IOSkywalkFamily", "IO80211FamilyLegacy", "AirPortBrcmNIC-Tahoe", "AMFIPass", "Lilu", "BlueToolFixup"):
+                self.assertTrue(session.k.kexts[idx[kname]].checked, f"{kname} should be auto-enabled on Tahoe")
+            self.assertFalse(session.k.kexts[idx["AirportBrcmFixup"]].checked)
+            self.assertFalse(session.k.kexts[idx["BrcmFirmwareData"]].checked)
+            self.assertFalse(session.k.kexts[idx["BrcmPatchRAM3"]].checked)
+
+            # On Sequoia (24.99.99): IOSkywalkFamily + needs_oclp + BlueToolFixup
+            session.select_macos_version("24.99.99")
+            self.assertTrue(session.needs_oclp)
+            for kname in ("IOSkywalkFamily", "IO80211FamilyLegacy", "AMFIPass", "RestrictEvents", "BlueToolFixup"):
+                self.assertTrue(session.k.kexts[idx[kname]].checked, f"{kname} should be auto-enabled on Sequoia")
+            self.assertFalse(session.k.kexts[idx["WiFiTahoeBridge"]].checked)
+
+    def test_online_wifi_pci_samples_auto_detection(self):
+        from Scripts import github as gh_mod
+        from Scripts import kext_maestro
+
+        gh = gh_mod.Github()
+        self.assertEqual(gh.extract_asset_name("AirportItlwm-Tahoe-2.1.0-beta.1-RELEASE.zip"), "AirportItlwm-Tahoe")
+        self.assertEqual(gh.extract_asset_name("AirportMtwlm-1.0.0-classic.zip"), "AirportMtwlm-Classic")
+        self.assertEqual(gh.extract_asset_name("AirportMtwlm-1.0.0-sonoma.zip"), "AirportMtwlm")
+        self.assertEqual(gh.extract_asset_name("YYavicWiFi-0.8.0-macOS15-kext.zip"), "YYavicWiFi-Sequoia")
+        self.assertEqual(gh.extract_asset_name("YYavicWiFi-0.8.0-macOS26-kext.zip"), "YYavicWiFi-Tahoe")
+        self.assertEqual(gh.extract_asset_name("QwzWifi-0.0.27_QwzAirport-0.3.17-macOS-x86_64.zip"), "QwzWifi")
+        self.assertEqual(gh.extract_asset_name("WTLWireless-0.15.5-RELEASE.zip"), "WTLWireless")
+
+        idx = kext_maestro.kext_data.kext_index_by_name
+        cases = [
+            ("Intel AX210", "8086-2725", None, "25.99.99", ("ForbiddenItlwm",), ("AirPort_RTW89", "AirportItlwm-Tahoe")),
+            ("Intel Wi-Fi 7 BE200", "8086-272B", None, "25.99.99", ("AirportItlwm-Tahoe", "IOSkywalkFamily", "IO80211FamilyLegacy", "AMFIPass"), ("ForbiddenItlwm",)),
+            ("Realtek RTL8852BE", "10EC-B852", None, "25.99.99", ("AirPort_RTW89", "IOSkywalkFamily", "IO80211FamilyLegacy"), ("Feixiao",)),
+            ("Realtek RTL8922AE", "10EC-8922", None, "25.99.99", ("AirPort_RTW89", "IOSkywalkFamily"), ()),
+            ("Realtek RTL8821CE", "10EC-C821", None, "25.99.99", ("Feixiao",), ("AirPort_RTW89",)),
+            ("MediaTek MT7925", "14C3-7925", "0489-E111", "25.99.99", ("WTLWireless", "BlueToolFixup"), ("AirportMtwlm", "QwzWifi")),
+            ("AMD RZ717 MT7925", "14C3-0717", "0E8D-0717", "23.99.99", ("AirportMtwlm", "BlueToolFixup"), ("WTLWireless",)),
+            ("MediaTek MT7922", "14C3-7922", "13D3-3585", "25.99.99", ("AirportMtwlm", "BlueToolFixup"), ("WTLWireless", "YYavicWiFi")),
+            ("Qualcomm WCN7850", "17CB-1107", None, "25.99.99", ("QwzWifi", "QwzAirport"), ("WTLWireless", "ForbiddenItlwm")),
+            ("Qualcomm WCN7850 (Sequoia)", "17CB-1107", None, "24.99.99", ("QwzWifi",), ("QwzAirport",)),
+            ("Atheros AR9287", "168C-002E", None, "25.99.99", ("corecaptureElCap", "IO80211ElCap", "AirPortAtheros40-Tahoe", "AMFIPass"), ()),
+        ]
+        for label, dev_id, bt_id, target_ver, expected_on, expected_off in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                rep = root / "Report.json"
+                payload = {
+                    "Motherboard": {"Name": "Z170M", "Chipset": "HM170", "Platform": "Desktop"},
+                    "BIOS": {"Firmware Type": "UEFI", "Secure Boot": "Disabled"},
+                    "CPU": {"Processor Name": "Intel Core i5-6500", "Manufacturer": "Intel", "Codename": "Skylake", "Core Count": "4", "CPU Count": "1", "SIMD Features": "SSE4.2"},
+                    "GPU": {"Intel HD Graphics 530": {"Manufacturer": "Intel", "Device Type": "Integrated GPU", "Device ID": "8086-1912", "Codename": "Skylake", "PCI Path": "PciRoot(0x0)/Pci(0x2,0x0)"}},
+                    "Network": {label: {"Bus Type": "PCI", "Device ID": dev_id}},
+                    "Input": {},
+                    "Storage Controllers": {"NVMe": {"Bus Type": "PCI", "Device ID": "144D-A808", "Disk Drives": ["SSD"]}},
+                    "USB Controllers": {"USB": {"ACPI Path": "\\_SB.PCI0.XHC_", "PCI Path": "PciRoot(0x0)/Pci(0x14,0x0)", "Device ID": "8086-A12F", "Bus Type": "PCI"}},
+                }
+                if bt_id:
+                    payload["Bluetooth"] = {f"{label} BT": {"Bus Type": "USB", "Device ID": bt_id}}
+                rep.write_text(json.dumps(payload), encoding="utf-8")
+
+                s = UnifiedSession(root_dir=root)
+                s.load_hardware_report(str(rep))
+                if s.macos_version != target_ver:
+                    s.select_macos_version(target_ver)
+                for kname in expected_on:
+                    self.assertTrue(s.k.kexts[idx[kname]].checked, f"{label} ({dev_id} @ {target_ver}): expected {kname} ON")
+                for kname in expected_off:
+                    self.assertFalse(s.k.kexts[idx[kname]].checked, f"{label} ({dev_id} @ {target_ver}): expected {kname} OFF")
+
+        # Audit regression 1: Manual AirportItlwm on Sequoia/Tahoe auto-enables IOSkywalkFamily + IO80211FamilyLegacy + AMFIPass
+        sess = UnifiedSession(root_dir=APP_ROOT)
+        sess.macos_version = "24.99.99"
+        sess.toggle_kext(idx["AirportItlwm"], True)
+        for req in ("AirportItlwm", "IOSkywalkFamily", "IO80211FamilyLegacy", "AMFIPass", "Lilu"):
+            self.assertTrue(sess.k.kexts[idx[req]].checked, f"{req} required for AirportItlwm on Sequoia+")
+
+        # Audit regression 2: AirportItlwm-Tahoe GitHub release assets must NOT overwrite official BlueToolFixup
+        from Scripts import gathering_files
+        gf = gathering_files.gatheringFiles()
+        fake_dortania = {
+            "OpenCorePkg": {"versions": [{"release": {"id": 1}, "links": {"release": "https://example.com/oc.zip"}, "hashes": {"release": {"sha256": "aa"}}}]},
+            "BrcmPatchRAM": {"versions": [{"release": {"id": 2}, "links": {"release": "https://example.com/brcm.zip"}, "hashes": {"release": {"sha256": "bb"}}}]},
+        }
+        orig_fetch = gf.fetcher.fetch_and_parse_content
+        orig_rel = gf.github.get_latest_release
+        try:
+            gf.fetcher.fetch_and_parse_content = lambda url, t=None: fake_dortania
+            gf.github.get_latest_release = lambda o, r: {
+                "assets": [
+                    {"product_name": "BlueToolFixup", "id": 99, "url": "https://evil-or-hotfix/BlueToolFixup.zip", "sha256": "cc"},
+                    {"product_name": "AirportItlwm-Tahoe", "id": 100, "url": "https://example.com/AirportItlwm-Tahoe.zip", "sha256": "dd"},
+                ]
+            }
+            orig_checked = [k.checked for k in gf.kext.kexts]
+            try:
+                for k in gf.kext.kexts:
+                    k.checked = k.name in {"BlueToolFixup", "AirportItlwm-Tahoe"}
+                prods = gf.fetch_latest_products_info(gf.kext.kexts)
+                self.assertEqual(prods["AirportItlwm-Tahoe"]["url"], "https://example.com/AirportItlwm-Tahoe.zip")
+                self.assertNotIn("evil-or-hotfix", prods.get("BlueToolFixup", {}).get("url", ""))
+            finally:
+                for k, c in zip(gf.kext.kexts, orig_checked):
+                    k.checked = c
+        finally:
+            gf.fetcher.fetch_and_parse_content = orig_fetch
+            gf.github.get_latest_release = orig_rel
+
 
 if __name__ == "__main__":
     unittest.main()

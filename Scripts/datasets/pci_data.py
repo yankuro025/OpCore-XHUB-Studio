@@ -260,7 +260,22 @@ RealtekBluetoothIDs = [
     "7392-E611"
 ]
 
-BluetoothIDs = AtherosBluetoothIDs + BroadcomBluetoothIDs + IntelBluetoothIDs + RealtekBluetoothIDs + [
+MediaTekBluetoothIDs = [
+    # MediaTek MT7921 / MT7922 / MT7925 (WTLWirelessBt / BlueToolFixup)
+    "0489-E0D8",
+    "0489-E0E2",
+    "0489-E0F6",
+    "0489-E111",
+    "0E8D-0717",
+    "0E8D-223C",
+    "0E8D-8C38",
+    "13D3-3585",
+    "13D3-3588",
+    "13D3-3602",
+    "13D3-3610",
+]
+
+BluetoothIDs = AtherosBluetoothIDs + BroadcomBluetoothIDs + IntelBluetoothIDs + RealtekBluetoothIDs + MediaTekBluetoothIDs + [
     "03F0-231D",
     "0489-E030",
     "0489-E097",
@@ -522,6 +537,7 @@ IntelWiFiIDs = [
     "8086-2725",
     "8086-2726",
     "8086-2729",
+    "8086-272B",
     "8086-30DC",
     "8086-3165",
     "8086-3166",
@@ -587,8 +603,29 @@ rtw89WiFiIDs = [
     "10EC-895D"
 ]
 
+MediaTekMT7925WiFiIDs = [
+    # WTLWireless.kext (also supported by AirportMtwlm.kext)
+    "14C3-7925",
+    "14C3-0717"
+]
+
+MediaTekWiFiIDs = [
+    # AirportMtwlm.kext / YYavicWiFi.kext
+    "14C3-7961",
+    "14C3-0608",
+    "14C3-7920",
+    "14C3-7922",
+    "14C3-0616"
+] + MediaTekMT7925WiFiIDs
+
+QualcommWiFiIDs = [
+    # QwzWifi.kext + QwzAirport.kext (WCN7850 / FastConnect 7800 / NCM865)
+    "17CB-1107"
+]
+
 WirelessCardIDs = AtherosWiFiIDs + BroadcomWiFiIDs + \
-    IntelWiFiIDs + rtw88WiFiIDs + rtw89WiFiIDs
+    IntelWiFiIDs + rtw88WiFiIDs + rtw89WiFiIDs + \
+    MediaTekWiFiIDs + QualcommWiFiIDs
 
 AppleIGBIDs = [
     # AppleIGB.kext
