@@ -6,6 +6,20 @@
 
 **OpCore XHUB Studio** adalah aplikasi standalone terpadu (Desktop Web UI + CLI/TUI, 100% Python stdlib tanpa dependency eksternal) yang menggabungkan pembuatan OpenCore EFI otomatis, **XHUB USB Port Mapper (kext-less)**, **AST DSDT Auto-Analyzer**, **Live macOS & Windows Hardware Scanner**, **PCI Cosmetic SSDT**, **Fn Brightness SSDT Studio**, **macOS Recovery Downloader & USB Creator**, **OCAT Config Studio**, dan **Single-File Unified SSDT Merger** menjadi **1 aplikasi utuh**.
 
+![OpCore XHUB Studio — Hardware & macOS](docs/images/01-hardware-macos.png)
+
+## Tampilan Aplikasi
+
+| Tab 2 — ACPI Patches & Unified SSDT | Tab 3 — Kexts per Kategori Perangkat |
+| :---: | :---: |
+| ![ACPI Patches](docs/images/02-acpi-patches.png) | ![Kexts per Kategori](docs/images/03-kexts-categories.png) |
+| **Tab 4 — XHUB USB Mapper (Scan Active USB)** | **Tab 4 — Tabel Port USB & Internal `0xFF`** |
+| ![XHUB USB Mapper](docs/images/04-xhub-usb-mapper.png) | ![XHUB Port Table](docs/images/04b-xhub-port-table.png) |
+| **Tab 5 — PCI Cosmetic SSDT** | **Tab 6 — Build Unified EFI** |
+| ![PCI Cosmetic SSDT](docs/images/05-pci-cosmetic.png) | ![Build Unified EFI](docs/images/06-build-unified-efi.png) |
+
+> 📖 **Panduan Bergambar Step-by-Step Lengkap:** lihat **[PANDUAN-LENGKAP.md](PANDUAN-LENGKAP.md)**.
+
 ---
 
 ## Fitur Utama
