@@ -1,0 +1,85 @@
+name: Bug Report / Hardware Issue
+description: Report a bug in OpCore-XHUB Studio or an EFI/ACPI/USB issue on your machine.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please provide complete hardware details and attach your `Report.json`, `DSDT.aml`, and generated `config.plist` / `SSDT-UNIFIED.dsl` so we can reproduce the problem offline.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Issue Category
+      options:
+        - Tool / Web UI / Python Error
+        - ACPI / SSDT / PCI Cosmetic / USB XHUB
+        - OpenCore Boot / Kernel Panic / Kext
+        - Audio / Wi-Fi / GPU / Sleep
+        - Windows Dual-Boot Side Effect
+    validations:
+      required: true
+
+  - type: dropdown
+    id: host_os
+    attributes:
+      label: OS Running OpCore-XHUB Studio
+      options:
+        - Windows 10 / 11
+        - macOS (Sequoia / Tahoe / Golden Gate)
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: target_macos
+    attributes:
+      label: Target macOS Version & SMBIOS
+      placeholder: "e.g., macOS 26 Tahoe / MacPro7,1 or iMac20,1"
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware Specifications
+      description: List your exact hardware so we can match ACPI paths and PCI IDs.
+      placeholder: |
+        - CPU: (e.g., Intel i7-12700 / AMD Ryzen 5 5600X)
+        - Motherboard / Laptop Model:
+        - GPU (iGPU & dGPU):
+        - LAN / Wi-Fi / Bluetooth:
+        - Audio Codec:
+        - Storage (NVMe / SATA):
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem Description & Steps to Reproduce
+      description: Explain what happened vs what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Logs / Traceback / Verbose Output
+      description: Paste any Python traceback, iasl error, ocvalidate output, or attach photos of verbose (-v) / kernel panic screen.
+      render: shell
+
+  - type: checkboxes
+    id: attachments
+    attributes:
+      label: Required Files Attached (drag & drop .zip or screenshots below)
+      options:
+        - label: Attached `SysReport/Report.json` and `DSDT.aml` (or ACPI dump)
+          required: false
+        - label: Attached generated `config.plist` and `SSDT-UNIFIED.dsl` / `.aml`
+          required: false
+        - label: Attached screenshot/photo of verbose (`-v`) error or traceback
+          required: false
+        - label: Tested with latest `main` branch and performed Reset NVRAM (for EFI changes)
+          required: false
