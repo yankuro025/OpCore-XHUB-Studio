@@ -28,6 +28,11 @@
   ```bash
   python3 OpCore-XHUB.py
   ```
+- Jika Finder menampilkan *"could not be executed because you do not have appropriate access privileges"* (karena file disalin dari Windows/USB/Drive sehingga izin eksekusi `+x` hilang), jalankan perintah berikut **1 kali** di Terminal di dalam folder `Tool Hackie`:
+  ```bash
+  chmod +x OpCore-XHUB.command && xattr -dr com.apple.quarantine OpCore-XHUB.command 2>/dev/null || true
+  ```
+  *(Tips cepat: ketik `chmod +x ` lalu drag-and-drop file `OpCore-XHUB.command` dari Finder ke jendela Terminal, lalu tekan Enter.)*
 
 ### Mode CLI / Browser Khusus
 ```bash
