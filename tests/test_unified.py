@@ -1260,6 +1260,103 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
             check_kext_relevance("SMCRadeonSensors", intel_dsdt_analysis, hardware_report=hw_report)
         )
 
+    def test_apply_live_usb_directly_to_controller_ports(self):
+        from core.xhub_engine import apply_live_usb_to_controllers
+
+        controllers = [
+            {
+                "path": "\\_SB.PC00.XHCI",
+                "hub": "RHUB",
+                "is_live": False,
+                "live_info": "OFFLINE",
+                "ports": [
+                    {"name": "HS05", "adr": "0x05", "keep": False, "type": "usb2", "label": ""},
+                    {"name": "HS06", "adr": "0x06", "keep": True, "type": "usb2", "label": "Custom Front Port"},
+                    {"name": "HS14", "adr": "0x0E", "keep": False, "type": "usb2", "label": ""},
+                    {"name": "SS09", "adr": "0x19", "keep": False, "type": "usb3", "label": ""},
+                ],
+            }
+        ]
+        live_usb = {
+            "controllers": [
+                {
+                    "name": "Intel(R) USB 3.20 eXtensible Host Controller",
+                    "acpi_path": "\\_SB.PC00.XHCI",
+                    "source": "Windows PnP",
+                    "active_ports": [],
+                }
+            ],
+            "devices": [
+                {
+                    "name": "USB Audio",
+                    "vid_pid": "0DB0:B202",
+                    "root_port": 5,
+                    "ctrl_acpi_path": "\\_SB.PC00.XHCI",
+                    "is_hub": False,
+                    "is_bluetooth": False,
+                },
+                {
+                    "name": "Logitech Mouse",
+                    "vid_pid": "046D:C52B",
+                    "root_port": 6,
+                    "ctrl_acpi_path": "\\_SB.PC00.XHCI",
+                    "is_hub": False,
+                    "is_bluetooth": False,
+                },
+                {
+                    "name": "Intel(R) Wireless Bluetooth(R)",
+                    "vid_pid": "8087:0029",
+                    "root_port": 14,
+                    "ctrl_acpi_path": "\\_SB.PC00.XHCI",
+                    "is_hub": False,
+                    "is_bluetooth": True,
+                },
+                {
+                    "name": "USB3.0 Hub",
+                    "vid_pid": "2109:0813",
+                    "root_port": 25,
+                    "ctrl_acpi_path": "\\_SB.PC00.XHCI",
+                    "is_hub": True,
+                    "is_bluetooth": False,
+                },
+                {
+                    "name": "SanDisk Extreme",
+                    "vid_pid": "0781:5581",
+                    "root_port": 25,
+                    "ctrl_acpi_path": "\\_SB.PC00.XHCI",
+                    "via_hub": "USB3.0 Hub",
+                    "is_hub": False,
+                    "is_bluetooth": False,
+                },
+            ],
+        }
+
+        summary = apply_live_usb_to_controllers(controllers, live_usb)
+        c = controllers[0]
+        self.assertTrue(c["is_live"])
+        self.assertEqual(summary["controllers_matched"], 1)
+        self.assertEqual(summary["ports_applied"], 4)
+        self.assertEqual(c["bt_hint"], "HS14")
+
+        p_hs05, p_hs06, p_hs14, p_ss09 = c["ports"]
+        self.assertTrue(p_hs05["keep"])
+        self.assertTrue(p_hs05["live_active"])
+        self.assertEqual(p_hs05["label"], "USB Audio")
+
+        # Manual custom label preserved while live_active stays True
+        self.assertEqual(p_hs06["label"], "Custom Front Port")
+        self.assertTrue(p_hs06["live_active"])
+
+        # Bluetooth auto-sets internal (0xFF)
+        self.assertTrue(p_hs14["keep"])
+        self.assertEqual(p_hs14["type"], "internal")
+        self.assertIn("Bluetooth", p_hs14["label"])
+
+        # External hub + child on same root port aggregated onto SS09 (0x19)
+        self.assertTrue(p_ss09["keep"])
+        self.assertIn("USB3.0 Hub", p_ss09["label"])
+        self.assertIn("SanDisk Extreme", p_ss09["label"])
+
 
 if __name__ == "__main__":
     unittest.main()

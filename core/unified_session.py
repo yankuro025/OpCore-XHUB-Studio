@@ -740,6 +740,9 @@ class UnifiedSession:
             raise xhub.UserError("No RHUB/HUBN USB root hubs found in the loaded ACPI tables.")
 
         self.set_xhub_controllers(scanned)
+        if self.xhub_live_usb_scan:
+            xhub.apply_live_usb_to_controllers(self.xhub_all_controllers, self.xhub_live_usb_scan)
+            self.set_xhub_controllers(self.xhub_all_controllers)
         self.xhub_sources = sources
         self.xhub_acpi_label = f"{len(sources)} ACPI table(s) loaded"
         self.xhub_acpi_paths = [str(p) for p in resolved]
@@ -907,6 +910,7 @@ class UnifiedSession:
             port["type"] = xhub.TYPE_NAMES.get(tv, tv)
         if "label" in updates:
             port["label"] = xhub.sanitize_comment(updates["label"])
+            port["label_auto"] = False
         if "adr" in updates and updates["adr"] is not None:
             raw_adr = str(updates["adr"]).strip()
             if raw_adr:
@@ -948,13 +952,17 @@ class UnifiedSession:
             hardware_report=self.hardware_report,
             live_os=live_os,
         )
-        self.xhub_live_usb_scan = scan
+        applied = {"controllers_matched": 0, "ports_applied": 0, "bt_ports": []}
         if self.xhub_all_controllers:
             xhub.correlate_controllers(self.xhub_all_controllers, hardware_report=self.hardware_report)
+            applied = xhub.apply_live_usb_to_controllers(self.xhub_all_controllers, scan)
             self.set_xhub_controllers(self.xhub_all_controllers)
+        scan["applied"] = applied
+        self.xhub_live_usb_scan = scan
         self.log(
             f"XHUB Active USB scan: {len(scan.get('controllers') or [])} controller(s), "
-            f"{len(scan.get('devices') or [])} USB device(s) detected."
+            f"{len(scan.get('devices') or [])} USB device(s) detected; "
+            f"auto-applied to {applied.get('ports_applied', 0)} controller port(s)."
         )
         return self.get_xhub_state()
 

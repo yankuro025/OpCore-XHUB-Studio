@@ -349,8 +349,10 @@ function renderLiveUsbDevices(liveUsb) {
   const devs = info.devices || [];
   const sources = (info.sources || []).join(", ") || "offline";
 
+  const ap = info.applied || {};
+  const apText = ap.ports_applied ? ` • ${ap.ports_applied} port diterapkan ke controller` : "";
   metaEl.textContent = info.scanned_at
-    ? `Sumber: ${sources} (${info.scanned_at}) • ${ctrls.length} controller aktif • ${devs.length} perangkat USB terdeteksi`
+    ? `Sumber: ${sources} (${info.scanned_at}) • ${ctrls.length} controller aktif • ${devs.length} perangkat USB terdeteksi${apText}`
     : `Klik "Scan Active USB" untuk mendeteksi perangkat USB yang sedang aktif dari OS + Report.json.`;
 
   const ctrlHtml = ctrls.length
@@ -466,10 +468,11 @@ function renderXhub() {
   tbody.innerHTML = c.ports
     .map((p, pIdx) => {
       const oem = p.orig_connectable == null ? (p.upc_dynamic ? "dyn" : "?") : parseInt(p.orig_connectable, 16) ? "on" : "off";
+      const liveTag = p.live_active ? ` <span class="badge badge-success">LIVE</span>` : "";
       return `
         <tr class="${p.keep ? "selected-row" : ""}">
           <td><input type="checkbox" data-p-keep="${pIdx}" ${p.keep ? "checked" : ""} /></td>
-          <td><strong>${escapeHtml(p.name)}</strong></td>
+          <td><strong>${escapeHtml(p.name)}</strong>${liveTag}</td>
           <td><input type="text" data-p-adr="${pIdx}" value="${escapeHtml(p.adr || "")}" placeholder="?" style="width:74px" /></td>
           <td>
             <select data-p-type="${pIdx}">
@@ -869,9 +872,14 @@ async function runScanLiveUsb() {
     if (res.data) {
       appState.xhub = res.data;
       renderXhub();
+      renderBuild();
       const lu = res.data.live_usb || {};
+      const ap = lu.applied || {};
+      const appliedTxt = ap.ports_applied
+        ? ` & ${ap.ports_applied} port langsung diterapkan ke controller`
+        : "";
       showToast(
-        `Scan USB aktif selesai: ${(lu.controllers || []).length} controller, ${(lu.devices || []).length} perangkat.`
+        `Scan USB aktif selesai: ${(lu.controllers || []).length} controller, ${(lu.devices || []).length} perangkat${appliedTxt}.`
       );
     } else {
       await refreshState();

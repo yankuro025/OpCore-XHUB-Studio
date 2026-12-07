@@ -365,18 +365,59 @@ $ctrls = @($ctrlRaw | ForEach-Object {
     if isinstance(raw_devs, dict):
         raw_devs = [raw_devs]
 
+    ctrl_bios_by_id: Dict[str, str] = {}
     ctrls: List[Dict[str, Any]] = []
     for c in raw_ctrls:
         if not isinstance(c, dict):
             continue
+        cid = str(c.get("InstanceId") or "")
+        bios = str(c.get("Bios") or "")
+        if cid and bios:
+            ctrl_bios_by_id[cid.upper()] = bios
         ctrls.append({
-            "name": str(c.get("Name") or c.get("InstanceId") or "USB Controller"),
-            "acpi_path": str(c.get("Bios") or ""),
-            "pci_address": str(c.get("InstanceId") or ""),
+            "name": str(c.get("Name") or cid or "USB Controller"),
+            "acpi_path": bios,
+            "pci_address": cid,
             "driver": "Windows PnP",
             "active_ports": [],
             "source": "Windows PnP",
         })
+
+    dev_by_id: Dict[str, Dict[str, Any]] = {}
+    for d in raw_devs:
+        if isinstance(d, dict) and d.get("InstanceId"):
+            dev_by_id[str(d["InstanceId"]).upper()] = d
+
+    def resolve_root_location(d: Dict[str, Any]) -> Tuple[Optional[int], str, str, str]:
+        """Walk parent chain up to USB\\ROOT_HUB* so external hubs map to exact motherboard _ADR port."""
+        cur = d
+        visited: Set[str] = set()
+        via_hub = ""
+        while cur:
+            cid = str(cur.get("InstanceId") or "").upper()
+            if cid in visited:
+                break
+            visited.add(cid)
+            parent_id = str(cur.get("Parent") or "").upper()
+            if parent_id.startswith("USB\\ROOT_HUB"):
+                root_hub = dev_by_id.get(parent_id, {})
+                ctrl_id = str(root_hub.get("Parent") or "")
+                ctrl_acpi = ctrl_bios_by_id.get(ctrl_id.upper(), "")
+                loc_str = str(cur.get("Location") or "")
+                m_p = re.search(r"Port_#(\d+)\.Hub_#(\d+)", loc_str, re.I)
+                root_port = int(m_p.group(1)) if m_p else None
+                return root_port, ctrl_acpi, ctrl_id, via_hub
+            if parent_id in dev_by_id:
+                parent_dev = dev_by_id[parent_id]
+                if not via_hub:
+                    via_hub = str(parent_dev.get("BusDesc") or parent_dev.get("Name") or "")
+                cur = parent_dev
+            else:
+                break
+        loc_str = str(d.get("Location") or "")
+        m_p = re.search(r"Port_#(\d+)\.Hub_#(\d+)", loc_str, re.I)
+        fallback_port = int(m_p.group(1)) if m_p else None
+        return fallback_port, "", str(d.get("Parent") or ""), via_hub
 
     devices: List[Dict[str, Any]] = []
     seen_ids: Set[str] = set()
@@ -386,7 +427,7 @@ $ctrls = @($ctrlRaw | ForEach-Object {
         inst_id = str(d.get("InstanceId") or "")
         if not inst_id or inst_id in seen_ids:
             continue
-        # Skip multi-interface child duplicates (&MI_01, &MI_02...) unless no root device exists
+        # Skip multi-interface child duplicates (&MI_01, &MI_02...)
         if re.search(r"&MI_\d+", inst_id, re.I):
             continue
         seen_ids.add(inst_id)
@@ -399,8 +440,14 @@ $ctrls = @($ctrlRaw | ForEach-Object {
             continue
 
         loc = str(d.get("Location") or "")
+        root_port, ctrl_acpi, ctrl_id, via_hub = resolve_root_location(d)
         m_port = re.search(r"Port_#(\d+)\.Hub_#(\d+)", loc, re.I)
-        port_hint = f"Port #{int(m_port.group(1))} (Hub #{int(m_port.group(2))})" if m_port else (loc or "-")
+        if root_port is not None and via_hub:
+            port_hint = f"Root Port #{root_port} (via {via_hub})"
+        elif m_port:
+            port_hint = f"Port #{int(m_port.group(1))} (Hub #{int(m_port.group(2))})"
+        else:
+            port_hint = loc or "-"
         dev_class = str(d.get("Class") or "")
         is_bt = "BLUETOOTH" in (name + " " + dev_class).upper()
 
@@ -408,8 +455,12 @@ $ctrls = @($ctrlRaw | ForEach-Object {
             "name": name,
             "vid_pid": _extract_vid_pid(inst_id) or "-",
             "port_hint": port_hint,
+            "root_port": root_port,
+            "ctrl_acpi_path": ctrl_acpi,
+            "ctrl_id": ctrl_id,
+            "via_hub": via_hub,
             "location": loc,
-            "parent": str(d.get("ParentBios") or d.get("Parent") or ""),
+            "parent": ctrl_acpi or str(d.get("Parent") or ""),
             "is_hub": is_hub,
             "is_bluetooth": is_bt,
             "source": "Windows PnP",
@@ -463,6 +514,10 @@ def _scan_macos_usb_devices() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]
                 except ValueError:
                     vid_pid = "-"
                 port_num = props.get("PortNum", "")
+                try:
+                    root_port = int(port_num, 0) if port_num else None
+                except ValueError:
+                    root_port = None
                 speed = props.get("Device Speed", "")
                 speed_map = {"0": "USB 1.0", "1": "USB 1.1", "2": "USB 2.0", "3": "USB 3.0", "4": "USB 3.1+"}
                 spd_txt = speed_map.get(speed, "")
@@ -473,6 +528,9 @@ def _scan_macos_usb_devices() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]
                     "name": name,
                     "vid_pid": vid_pid,
                     "port_hint": port_hint,
+                    "root_port": root_port,
+                    "ctrl_acpi_path": "",
+                    "via_hub": "",
                     "location": props.get("locationID", ""),
                     "parent": props.get("USB Address", ""),
                     "is_hub": "HUB" in name.upper(),
@@ -574,6 +632,142 @@ def scan_live_usb_devices(
         "controllers": controllers,
         "devices": devices,
     }
+
+
+def _match_acpi_controller_tokens(c_path: str, target_acpi_path: str) -> bool:
+    c_tokens = normalize_path_tokens(c_path)
+    t_tokens = normalize_path_tokens(target_acpi_path)
+    if not c_tokens or not t_tokens:
+        return False
+    if c_tokens == t_tokens:
+        return True
+    if len(c_tokens) == len(t_tokens) and len(c_tokens) >= 2 and c_tokens[:-1] == t_tokens[:-1]:
+        cl, tl = c_tokens[-1], t_tokens[-1]
+        if cl == tl or RENAMES.get(cl) == tl or RENAMES.get(tl) == cl:
+            return True
+    if len(c_tokens) >= 3 and len(t_tokens) >= 3 and c_tokens[:3] == t_tokens[:3]:
+        cl, tl = c_tokens[-1], t_tokens[-1]
+        if cl == tl or RENAMES.get(cl) == tl or RENAMES.get(tl) == cl or "XHC" in cl:
+            return True
+    return False
+
+
+def apply_live_usb_to_controllers(
+    controllers: List[dict],
+    live_usb: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Apply scanned live USB controllers & connected devices directly onto XHUB controller ports:
+      - Marks matching ACPI controllers ACTIVE (`is_live = True`).
+      - Maps connected USB devices by root `_ADR` (or active IOReg port name) onto ports:
+        enables `keep = True`, sets `live_active = True`, fills Label/Comment when auto-managed/empty,
+        and automatically sets Bluetooth ports to `internal` (`0xFF`).
+    """
+    summary: Dict[str, Any] = {"controllers_matched": 0, "ports_applied": 0, "bt_ports": []}
+    if not controllers or not isinstance(live_usb, dict):
+        return summary
+
+    live_ctrls = live_usb.get("controllers") or []
+    live_devs = live_usb.get("devices") or []
+
+    # Build LiveController wrappers for controller liveness correlation
+    matched_ctrl_indices: Set[int] = set()
+    for idx, c in enumerate(controllers):
+        for p in c.get("ports", []):
+            p["live_active"] = False
+            p["live_devices"] = []
+
+        matched_lc = None
+        for lc in live_ctrls:
+            if lc.get("acpi_path") and _match_acpi_controller_tokens(c.get("path", ""), lc["acpi_path"]):
+                matched_lc = lc
+                break
+        if matched_lc is None and len(live_ctrls) == 1 and len(controllers) == 1:
+            matched_lc = live_ctrls[0]
+
+        if matched_lc is not None:
+            c["is_live"] = True
+            c["live_info"] = (
+                f"ACTIVE ({matched_lc.get('name') or matched_lc.get('acpi_path')}, "
+                f"{matched_lc.get('source', 'Live USB')})"
+            )
+            matched_ctrl_indices.add(idx)
+
+            active_port_names = set(matched_lc.get("active_ports") or [])
+            if active_port_names:
+                for p in c.get("ports", []):
+                    if p.get("name") in active_port_names and p.get("adr") is not None and not p["name"].upper().startswith("USR"):
+                        p["keep"] = True
+                        p["live_active"] = True
+                        if not p.get("label"):
+                            p["label"] = "detected in IORegistry"
+                            p["label_auto"] = True
+                        summary["ports_applied"] += 1
+
+    # Single-live-controller fallback when devices have no controller ACPI path (e.g. macOS IORegistry)
+    live_indices = [i for i, c in enumerate(controllers) if c.get("is_live")]
+    default_ctrl_idx = live_indices[0] if len(live_indices) == 1 else (0 if len(controllers) == 1 else None)
+
+    for idx, c in enumerate(controllers):
+        # Collect devices belonging to this controller keyed by integer root_port
+        by_root_port: Dict[int, List[Dict[str, Any]]] = {}
+        for dev in live_devs:
+            if not isinstance(dev, dict):
+                continue
+            rp = dev.get("root_port")
+            if rp is None:
+                continue
+            dev_ctrl = dev.get("ctrl_acpi_path") or ""
+            belongs = False
+            if dev_ctrl:
+                belongs = _match_acpi_controller_tokens(c.get("path", ""), dev_ctrl)
+            elif default_ctrl_idx == idx:
+                belongs = True
+            if belongs:
+                by_root_port.setdefault(int(rp), []).append(dev)
+
+        for p in c.get("ports", []):
+            p_adr = to_int(p.get("adr")) if p.get("adr") is not None else None
+            if p_adr is None or p["name"].upper().startswith("USR"):
+                continue
+            devs_on_port = by_root_port.get(p_adr)
+            if not devs_on_port:
+                continue
+
+            # Format concise label: prefer leaf device names, include hub if devices are behind it
+            hubs = [d["name"] for d in devs_on_port if d.get("is_hub")]
+            leaves = [d["name"] for d in devs_on_port if not d.get("is_hub")]
+            if hubs and leaves:
+                shown_leaves = ", ".join(leaves[:2]) + (f" +{len(leaves) - 2}" if len(leaves) > 2 else "")
+                label_text = f"{hubs[0]} ({shown_leaves})"
+            elif leaves:
+                label_text = ", ".join(leaves[:2]) + (f" +{len(leaves) - 2}" if len(leaves) > 2 else "")
+            else:
+                label_text = hubs[0]
+
+            p["keep"] = True
+            p["live_active"] = True
+            p["live_devices"] = [
+                {"name": d.get("name", ""), "vid_pid": d.get("vid_pid", "-")}
+                for d in devs_on_port
+            ]
+            if not p.get("label") or p.get("label") == "detected in IORegistry" or p.get("label_auto"):
+                p["label"] = sanitize_comment(label_text)
+                p["label_auto"] = True
+
+            if any(d.get("is_bluetooth") for d in devs_on_port):
+                p["type"] = "internal"
+                if not c.get("bt_hint"):
+                    c["bt_hint"] = p["name"]
+                summary["bt_ports"].append(f"{c.get('path', '')}.{p['name']}")
+
+            if idx not in matched_ctrl_indices:
+                c["is_live"] = True
+                matched_ctrl_indices.add(idx)
+            summary["ports_applied"] += 1
+
+    summary["controllers_matched"] = len(matched_ctrl_indices)
+    return summary
 
 
 def is_controller_live(c: dict, live_controllers: List[LiveController]) -> Tuple[bool, Optional[LiveController]]:
