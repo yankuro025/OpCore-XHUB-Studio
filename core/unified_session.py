@@ -2449,14 +2449,14 @@ class UnifiedSession:
         return out
 
     def get_detected_audio_codecs(self) -> List[Dict[str, str]]:
-        """Extract detected audio codec query/name from Hardware Report or DSDT for AppleALC Quick Lookup."""
-        found: List[Dict[str, str]] = []
+        """Extract verified audio codec query/name from Hardware Report, Codec Dump, or DSDT for AppleALC Quick Lookup."""
+        found: List[Dict[str, Any]] = []
         seen: Set[str] = set()
         codec_re = re.compile(r"\b(ALC\d{3,4}[A-Z0-9]*|CX\d{4,5}|IDT\d{4}|VT\d{4}[A-Z]?|CS\d{4}|AD\d{4}[A-Z]?)\b", re.IGNORECASE)
 
         def _add(query: str, name: str, source: str, priority: int = 1) -> None:
             q = (query or "").strip()
-            if not q:
+            if not q or not applealc_studio.lookup_codec_layouts(q):
                 return
             key = q.lower()
             if key in seen:
@@ -2464,6 +2464,15 @@ class UnifiedSession:
             seen.add(key)
             found.append({"query": q, "name": name or q, "source": source, "_prio": priority})
 
+        # 1. Parsed codec dump in AppleALC Studio (most accurate)
+        if self.applealc.parsed_dump:
+            pd = self.applealc.parsed_dump
+            vid_hex = str(pd.get("vendor_id_hex") or "")
+            if vid_hex.startswith("0x") and len(vid_hex) == 10:
+                cid = f"{vid_hex[2:6].upper()}-{vid_hex[6:10].upper()}"
+                _add(cid, str(pd.get("codec_name") or cid), "Codec Dump", -1)
+
+        # 2. Hardware Report Sound section
         hw = self.customized_hardware or self.hardware_report or {}
         sound = hw.get("Sound") if isinstance(hw, dict) else None
         if isinstance(sound, dict):
@@ -2477,19 +2486,15 @@ class UnifiedSession:
                     _add(dev_id, sname_str or dev_id, "Hardware Report", prio)
                 elif m:
                     _add(m.group(1).upper(), sname_str, "Hardware Report", prio)
-                elif dev_id and not is_hdmi:
-                    _add(dev_id, sname_str or dev_id, "Hardware Report", prio + 1)
 
+        # 3. DSDT hardware summary (only if it contains an actual codec name, never generic 'HD Audio Controller (HDAS)')
         if not found and isinstance(self.dsdt_hardware_summary, dict):
             dsdt_sound = self.dsdt_hardware_summary.get("Sound")
             if isinstance(dsdt_sound, dict):
-                for sname, sinfo in dsdt_sound.items():
-                    sname_str = str(sname or "").strip()
-                    m = codec_re.search(sname_str)
+                for sname in dsdt_sound.keys():
+                    m = codec_re.search(str(sname or ""))
                     if m:
-                        _add(m.group(1).upper(), sname_str, "DSDT", 0)
-                    elif sname_str:
-                        _add(sname_str, sname_str, "DSDT", 1)
+                        _add(m.group(1).upper(), str(sname), "DSDT", 0)
 
         found.sort(key=lambda x: x["_prio"])
         return [{"query": x["query"], "name": x["name"], "source": x["source"]} for x in found]

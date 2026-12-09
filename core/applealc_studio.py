@@ -519,24 +519,54 @@ def _extract_short_codec_name(codec_name: str) -> str:
     return m.group(1).upper() if m else codec_name.strip()
 
 
+def _friendly_codec_name(cid_str: str) -> str:
+    """Convert codec ID like '10EC-0897' into a human-friendly name like 'Realtek ALC897'."""
+    parts = cid_str.upper().split("-")
+    if len(parts) != 2:
+        return cid_str
+    vid, did = parts
+    did_clean = did.lstrip("0") or did
+    if vid == "10EC":
+        return f"Realtek ALC{did_clean}"
+    if vid == "14F1":
+        return f"Conexant CX{did}"
+    if vid == "111D":
+        return f"IDT {did}"
+    if vid == "1106":
+        return f"VIA VT{did}"
+    if vid == "1013":
+        return f"Cirrus CS{did}"
+    if vid == "11D4":
+        return f"Analog Devices AD{did}"
+    return cid_str
+
+
 def lookup_codec_layouts(query: str) -> List[Dict[str, Any]]:
     """Search OpCore's `Scripts/datasets/codec_layouts.py` for matching codecs and valid layout IDs."""
     q = (query or "").strip().lower()
     if not q:
         return []
+    q_compact = q.replace("-", "").replace(" ", "")
     matches: List[Dict[str, Any]] = []
     data = getattr(codec_layouts, "data", {})
     if isinstance(data, dict):
         for cid, info in data.items():
-            # codec_layouts.data maps codec_id (e.g. "10EC-0256") -> list[int] or dict
             cid_str = str(cid)
             if isinstance(info, dict):
-                name = str(info.get("name") or cid_str)
-                layouts = info.get("layouts") or []
+                name = str(info.get("name") or _friendly_codec_name(cid_str))
+                raw_layouts = info.get("layouts") or []
             else:
-                name = cid_str
-                layouts = info if isinstance(info, list) else []
-            if q in cid_str.lower() or q in name.lower():
+                name = _friendly_codec_name(cid_str)
+                raw_layouts = info if isinstance(info, list) else []
+            layouts = [getattr(x, "id", x) for x in raw_layouts]
+            cid_low = cid_str.lower()
+            name_low = name.lower()
+            if (
+                q in cid_low
+                or q in name_low
+                or q_compact in cid_low.replace("-", "")
+                or q_compact in name_low.replace(" ", "")
+            ):
                 matches.append({"id": cid_str, "name": name, "layouts": layouts})
     return matches[:15]
 
