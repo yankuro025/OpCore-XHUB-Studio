@@ -1270,9 +1270,11 @@ def _render_dsm_block(
     layout_id: Optional[int] = None,
     spoof_device_id: str = "",
     spoof_name: str = "",
+    apple_nvme_spoof: bool = False,
 ) -> List[str]:
+    eff_slot = "Built-In" if apple_nvme_spoof else slot
     entries: List[Tuple[str, List[str]]] = [
-        ("AAPL,slot-name", [f'"{slot}"']),
+        ("AAPL,slot-name", [f'"{eff_slot}"']),
         ("device_type", [f'"{dtype}"']),
         ("model", [f'"{model}"']),
     ]
@@ -1287,6 +1289,11 @@ def _render_dsm_block(
         or ("nvme" in (dtype or "").lower() or "non-volatile" in (dtype or "").lower())
     ):
         entries.append(("built-in", ["Buffer (One) { 0x00 }"]))
+    if apple_nvme_spoof:
+        entries.append(("io-device-location", ['"SSD"']))
+        if not spoof_device_id:
+            entries.append(("vendor-id", [_u32_le_bytes_asl(0x144D)]))
+            entries.append(("device-id", [_u32_le_bytes_asl(0xA804)]))
     dev_id_int = _parse_spoof_device_id(spoof_device_id)
     if dev_id_int is not None:
         entries.append(("device-id", [_u32_le_bytes_asl(dev_id_int)]))
@@ -1478,6 +1485,7 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="        ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                    apple_nvme_spoof=(apple_nvme_label and is_nvme),
                 )
             )
             lines.extend(["    }", ""])
@@ -1531,6 +1539,7 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="            ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                    apple_nvme_spoof=(apple_nvme_label and is_nvme),
                 )
             )
             lines.extend(["        }", "    }", ""])
@@ -1553,6 +1562,7 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="            ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
+                    apple_nvme_spoof=(apple_nvme_label and is_nvme),
                 )
             )
             lines.extend(["        }", "    }", ""])
