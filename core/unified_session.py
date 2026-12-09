@@ -117,7 +117,7 @@ class UnifiedSession:
         self.pci_cosmetic_separate_ssdt: bool = False
         self.pci_cosmetic_only_unsupported: bool = False
         self.pci_cosmetic_brand_prefix: str = ""
-        self.pci_cosmetic_apple_nvme: bool = False
+        self.pci_cosmetic_apple_nvme: bool = True
         self._loaded_acpi_dsl_cache: List[Tuple[str, str]] = []
 
         # Fn Brightness Keys Manual SSDT Studio state
