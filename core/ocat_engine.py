@@ -1011,9 +1011,17 @@ class OCATEngine:
                 return []
         return []
 
-    def mount_esp(self, disk_number: int, partition_number: int, drive_letter: str = "S") -> Dict[str, Any]:
-        """Mount a GPT EFI System Partition (requires Administrator on Windows)."""
+    def mount_esp(
+        self,
+        disk_number: Any,
+        partition_number: Any,
+        drive_letter: str = "S",
+        device_id: str = "",
+    ) -> Dict[str, Any]:
+        """Mount a GPT EFI System Partition on Windows (Administrator) or macOS (diskutil + native auth prompt)."""
         if os.name == "nt":
+            if disk_number is None or partition_number is None:
+                return {"ok": False, "error": "Invalid disk_number or partition_number for Windows ESP mount."}
             letter = re.sub(r"[^A-Za-z]", "", drive_letter or "S").upper()[:1] or "S"
             ps = (
                 f"Add-PartitionAccessPath -DiskNumber {int(disk_number)} "
@@ -1031,6 +1039,44 @@ class OCATEngine:
                 hint = " (Jalankan OpCore-XHUB sebagai Administrator untuk mount ESP di Windows.)" if "Access" in err or "denied" in err.lower() else ""
                 return {"ok": False, "error": err + hint}
             return {"ok": True, "mount_point": f"{letter}:\\"}
+
+        if platform.system() == "Darwin":
+            dev = str(device_id or partition_number or "").strip()
+            if not re.fullmatch(r"disk\d+s\d+", dev):
+                return {"ok": False, "error": f"Invalid macOS EFI device identifier: '{dev}' (expected e.g. disk0s1)."}
+
+            # 1. Try direct diskutil mount (works without prompt on removable/USB drives)
+            proc = subprocess.run(
+                ["diskutil", "mount", dev],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=20,
+            )
+            if proc.returncode != 0:
+                # 2. Fall back to native macOS administrator authorization dialog (Touch ID / Password)
+                osa = subprocess.run(
+                    ["osascript", "-e", f'do shell script "diskutil mount {dev}" with administrator privileges'],
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=120,
+                )
+                if osa.returncode != 0:
+                    err = (osa.stderr or osa.stdout or proc.stderr or proc.stdout or "").strip()
+                    return {"ok": False, "error": err or f"Failed to mount {dev}."}
+
+            # Read actual mount point via diskutil info -plist
+            mp = ""
+            try:
+                info_p = subprocess.run(["diskutil", "info", "-plist", dev], capture_output=True, timeout=10)
+                if info_p.returncode == 0 and info_p.stdout:
+                    info = plistlib.loads(info_p.stdout)
+                    mp = str(info.get("MountPoint") or "")
+            except Exception:
+                pass
+            return {"ok": True, "mount_point": mp or f"/Volumes/EFI ({dev})", "device_id": dev}
+
         return {"ok": False, "error": "Unsupported OS for automated mount."}
 
     def backup_efi(self, source_efi_dir: str, tag: str = "manual") -> str:

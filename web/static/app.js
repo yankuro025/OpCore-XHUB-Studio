@@ -2373,9 +2373,13 @@ async function refreshOcatEsp() {
     tbody.querySelectorAll("[data-esp-mount-d]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         try {
+          const rawD = btn.dataset.espMountD;
+          const rawP = btn.dataset.espMountP;
+          const isMacDev = /^disk\d+s\d+$/i.test(rawP || "");
           const r = await api("/api/ocat/esp/mount", "POST", {
-            disk_number: Number(btn.dataset.espMountD),
-            partition_number: Number(btn.dataset.espMountP),
+            disk_number: isMacDev ? rawD : Number(rawD),
+            partition_number: isMacDev ? rawP : Number(rawP),
+            device_id: isMacDev ? rawP : "",
             drive_letter: "S",
           });
           showToast(`Mounted ESP at ${r.data.mount_point}`);

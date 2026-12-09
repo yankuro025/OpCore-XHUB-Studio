@@ -501,9 +501,10 @@ def make_handler(session: UnifiedSession):
 
                 elif path == "/api/ocat/esp/mount":
                     res = session.ocat.mount_esp(
-                        int(body["disk_number"]),
-                        int(body["partition_number"]),
+                        body.get("disk_number"),
+                        body.get("partition_number"),
                         str(body.get("drive_letter") or "S"),
+                        device_id=str(body.get("device_id") or ""),
                     )
                     self._send_json({"ok": bool(res.get("ok")), "data": res, "error": res.get("error", "")})
 
