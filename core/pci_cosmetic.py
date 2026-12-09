@@ -1226,6 +1226,41 @@ def _u32_le_bytes_asl(val: int) -> str:
     return ", ".join(f"0x{x:02X}" for x in b)
 
 
+def _apple_short_name(dtype: str, model: str, fallback: str = "") -> str:
+    """Return Apple-style 4-char PCI 'name' for _DSM (matches Andresha SSDT.aml convention)."""
+    if fallback:
+        return fallback
+    dt = (dtype or "").lower()
+    ml = (model or "").lower()
+    if "nvme" in dt or "non-volatile" in dt:
+        return "NVME"
+    if "audio" in dt:
+        return "HDAU" if ("hdmi" in ml or "dp" in ml or "navi" in ml or "radeon" in ml or "nvidia" in ml) else "HDEF"
+    if "ethernet" in dt:
+        return "GIGE"
+    if "airport" in dt or "wireless" in dt or "network" in dt:
+        return "ARPT"
+    if "display" in dt or "gpu" in dt or "vga" in dt:
+        return "GFX0"
+    if "imei" in dt or "communication" in dt:
+        return "IMEI"
+    if "smbus" in dt:
+        return "SBUS"
+    if "spi" in dt or "serial bus" in dt:
+        return "SPIC"
+    if "sram" in dt or "ram" in dt:
+        return "SRAM"
+    if "gaussian" in dt or "gna" in ml:
+        return "GNA0"
+    if "thermal" in dt or "signal" in dt:
+        return "THRM"
+    if "usb" in dt:
+        return "XHCI"
+    if "card reader" in dt or "sd" in dt:
+        return "SDHC"
+    return ""
+
+
 def _render_dsm_block(
     cond: str,
     slot: str,
@@ -1241,8 +1276,9 @@ def _render_dsm_block(
         ("device_type", [f'"{dtype}"']),
         ("model", [f'"{model}"']),
     ]
-    if spoof_name:
-        entries.append(("name", [f'"{_sanitize_asl_string(spoof_name)}"']))
+    eff_name = spoof_name or _apple_short_name(dtype, model)
+    if eff_name:
+        entries.append(("name", [f'"{_sanitize_asl_string(eff_name)}"']))
     if layout_id is not None and int(layout_id) > 0:
         entries.append(("layout-id", [_u32_le_bytes_asl(int(layout_id))]))
     if (
