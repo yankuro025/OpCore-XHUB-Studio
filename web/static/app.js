@@ -1065,6 +1065,27 @@ async function runDsdtAutoDetect(applyPatches, applyKexts) {
   }
 }
 
+async function runHardwareResync(applyPatches, applyKexts) {
+  try {
+    const needLiveScan = !appState?.report_loaded && !appState?.acpi_loaded;
+    if (needLiveScan) {
+      showToast("Memindai hardware live & menyinkronkan ulang...");
+    }
+    const res = await api("/api/hardware/resync", "POST", {
+      apply_patches: applyPatches,
+      apply_kexts: applyKexts,
+      refresh_live: needLiveScan,
+    });
+    await refreshState();
+    const d = res.data || {};
+    showToast(`Re-Sync dari ${d.mode || "Hardware"} (${d.platform || "Auto"}): ${d.acpi_enabled ?? 0} ACPI, ${d.kext_enabled ?? 0} Kext aktif!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+}
+
+document.getElementById("btn-hw-resync-acpi")?.addEventListener("click", () => runHardwareResync(true, false));
+document.getElementById("btn-hw-resync-kext")?.addEventListener("click", () => runHardwareResync(false, true));
 document.getElementById("btn-dsdt-auto-acpi").addEventListener("click", () => runDsdtAutoDetect(true, false));
 document.getElementById("btn-dsdt-auto-kext").addEventListener("click", () => runDsdtAutoDetect(false, true));
 document.getElementById("btn-auto-optimize-kexts")?.addEventListener("click", async () => {

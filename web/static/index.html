@@ -196,7 +196,8 @@
             <p>All selected OpCore ACPI patches + XHUB USB Mapping are merged into <strong>ONE single SSDT</strong> (zero mixed .aml files).</p>
           </div>
           <div class="header-actions">
-            <button class="btn btn-secondary" id="btn-dsdt-auto-acpi" title="Sinkronkan ulang patch ACPI dari DSDT (sudah otomatis saat load)">Re-Sync from DSDT</button>
+            <button class="btn btn-primary" id="btn-hw-resync-acpi" title="Sinkronkan ulang patch ACPI langsung dari Hardware (otomatis gabung DSDT jika tersedia)">Re-Sync from Hardware</button>
+            <button class="btn btn-secondary" id="btn-dsdt-auto-acpi" title="Sinkronkan ulang patch ACPI dari file DSDT (.aml/.dsl)">Re-Sync from DSDT</button>
           </div>
         </header>
         <div id="dsdt-detect-banner-acpi" class="alert alert-success hidden"></div>
@@ -260,7 +261,8 @@
           </div>
           <div class="header-actions">
             <button class="btn btn-primary" id="btn-auto-optimize-kexts">Auto-Optimize (Recommended)</button>
-            <button class="btn btn-secondary" id="btn-dsdt-auto-kext" title="Sinkronkan ulang kext dari DSDT (sudah otomatis saat load)">Re-Sync from DSDT</button>
+            <button class="btn btn-secondary" id="btn-hw-resync-kext" title="Sinkronkan ulang kext langsung dari Hardware (otomatis gabung DSDT jika tersedia)">Re-Sync from Hardware</button>
+            <button class="btn btn-secondary" id="btn-dsdt-auto-kext" title="Sinkronkan ulang kext dari file DSDT (.aml/.dsl)">Re-Sync from DSDT</button>
             <input type="text" id="input-kext-search" class="search-input" placeholder="Filter kexts..." />
           </div>
         </header>

@@ -335,6 +335,15 @@ class UnifiedSession:
             candidates.append(Path(self.hardware_report_path).parent / "ACPI")
         if self._is_local_sysreport():
             candidates.append(self.sysreport_dir / "ACPI")
+            if sys.platform == "darwin":
+                volumes_root = Path("/Volumes")
+                if volumes_root.is_dir():
+                    try:
+                        for vol in sorted(volumes_root.iterdir()):
+                            if vol.name.upper().startswith("EFI"):
+                                candidates.append(vol / "SysReport" / "ACPI")
+                    except OSError:
+                        pass
         seen: Set[str] = set()
         for cand in candidates:
             key = str(cand).lower()
@@ -879,6 +888,99 @@ class UnifiedSession:
             f"{len(analysis['acpi_patches'])} ACPI patch(es) & {len(analysis['kexts'])} kext(s)."
         )
         return analysis
+
+    def resync_from_hardware(
+        self,
+        apply_patches: bool = True,
+        apply_kexts: bool = True,
+        refresh_live: bool = False,
+    ) -> Dict[str, Any]:
+        """Auto re-sync ACPI patches and/or Kexts from loaded (or live-scanned) hardware + optional DSDT."""
+        if refresh_live or (not self.hardware_report and not self.xhub_sources):
+            if sys.platform == "darwin" or os.name == "nt":
+                self.export_hardware_report_system()
+            elif not self.hardware_report and not self.xhub_sources:
+                raise xhub.UserError(
+                    "Belum ada Hardware Report atau DSDT yang dimuat. "
+                    "Muat Report.json atau DSDT di Tab 1 terlebih dahulu."
+                )
+
+        if self.hardware_report:
+            if not self.xhub_sources:
+                auto_dir = self.get_extracted_acpi_dir()
+                if auto_dir:
+                    try:
+                        self.load_xhub_acpi([auto_dir], allow_no_usb=True)
+                    except Exception as exc:
+                        self.log(f"Auto ACPI load during hardware re-sync warning: {exc}")
+
+            target_ver = self.macos_version or self.suggested_macos_version or "24.99.99"
+            prev_patches = [p.checked for p in self.ac.patches]
+            prev_kexts = [k.checked for k in self.k.kexts]
+
+            with self._headless_io():
+                self.customized_hardware, self.disabled_devices, self.needs_oclp = self.h.hardware_customization(
+                    self.hardware_report, target_ver
+                )
+                if not self.smbios_model:
+                    self.smbios_model = self.s.select_smbios_model(self.customized_hardware, target_ver)
+                if apply_patches:
+                    self.ac.select_acpi_patches(self.customized_hardware, self.disabled_devices)
+                if apply_kexts:
+                    self.needs_oclp = self.k.select_required_kexts(
+                        self.customized_hardware, target_ver, self.needs_oclp, self.ac.patches
+                    )
+                self.s.smbios_specific_options(
+                    self.customized_hardware, self.smbios_model, target_ver, self.ac.patches, self.k
+                )
+
+            if not apply_patches and len(prev_patches) == len(self.ac.patches):
+                for p, was_checked in zip(self.ac.patches, prev_patches):
+                    p.checked = was_checked
+            if not apply_kexts and len(prev_kexts) == len(self.k.kexts):
+                for k, was_checked in zip(self.k.kexts, prev_kexts):
+                    k.checked = was_checked
+
+            dsdt_used = False
+            if self.xhub_sources:
+                self._apply_dsdt_signals(
+                    apply_patches=apply_patches,
+                    apply_kexts=apply_kexts,
+                    merge_mode=True,
+                )
+                dsdt_used = True
+
+            if apply_kexts:
+                self.enforce_smart_kext_rules()
+                self._prune_platform_mismatched_kexts()
+            self.refresh_pci_cosmetic_from_report()
+
+            acpi_enabled = sum(1 for p in self.ac.patches if p.checked)
+            kext_enabled = sum(1 for k in self.k.kexts if k.checked)
+            mode_label = "Hardware + DSDT" if dsdt_used else "Hardware"
+            self.log(
+                f"Auto Re-Sync ({mode_label} / {self.effective_platform()}): "
+                f"{acpi_enabled} ACPI patch(es), {kext_enabled} kext(s) aktif."
+            )
+            return {
+                "mode": mode_label,
+                "platform": self.effective_platform(),
+                "dsdt_used": dsdt_used,
+                "acpi_enabled": acpi_enabled,
+                "kext_enabled": kext_enabled,
+                "state": self.get_state_summary(),
+            }
+
+        # Fallback: DSDT-only session
+        analysis = self.apply_dsdt_auto_detection(apply_patches=apply_patches, apply_kexts=apply_kexts)
+        return {
+            "mode": "DSDT",
+            "platform": analysis.get("platform", self.effective_platform()),
+            "dsdt_used": True,
+            "acpi_enabled": sum(1 for p in self.ac.patches if p.checked),
+            "kext_enabled": sum(1 for k in self.k.kexts if k.checked),
+            "state": self.get_state_summary(),
+        }
 
     # ------------------------------------------------------------------
     # XHUB-Mapper Operations (Standalone OR Shared with OpCore-Simplify)

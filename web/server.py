@@ -323,6 +323,14 @@ def make_handler(session: UnifiedSession):
                     )
                     self._send_json({"ok": True, "data": res})
 
+                elif path == "/api/hardware/resync":
+                    res = session.resync_from_hardware(
+                        apply_patches=bool(body.get("apply_patches", True)),
+                        apply_kexts=bool(body.get("apply_kexts", True)),
+                        refresh_live=bool(body.get("refresh_live", False)),
+                    )
+                    self._send_json({"ok": True, "data": res})
+
                 elif path == "/api/kext/auto-optimize":
                     res = session.auto_optimize_kexts()
                     self._send_json({"ok": True, "data": res})
