@@ -224,7 +224,9 @@ def make_handler(session: UnifiedSession):
                 elif path == "/api/brightness/preview":
                     self._send_json({"ok": True, "data": session.preview_brightness_ssdt()})
                 elif path == "/api/applealc/state":
-                    self._send_json({"ok": True, "data": session.applealc.get_state()})
+                    alc_state = session.applealc.get_state()
+                    alc_state["detected_audio_codecs"] = session.get_detected_audio_codecs()
+                    self._send_json({"ok": True, "data": alc_state})
                 elif path == "/api/ui-style":
                     self._send_json(session.get_ui_style())
                 elif path == "/api/health":

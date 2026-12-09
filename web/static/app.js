@@ -60,6 +60,7 @@ function renderAll() {
   renderPciCosmetic();
   renderBrightnessKeys();
   renderBuild();
+  autoFillAppleAlcLookup();
 }
 
 function renderSidebar() {
@@ -3013,6 +3014,7 @@ function renderAppleAlcStudio() {
 
   // Render Slim Builder Codec & Layout selectors
   renderAppleAlcSlimSelectors();
+  autoFillAppleAlcLookup();
 }
 
 function renderAppleAlcXmlPreview() {
@@ -3200,21 +3202,66 @@ async function runSlimAppleAlcBuild(dryRun) {
 document.getElementById("btn-alc-slim-dryrun").addEventListener("click", () => runSlimAppleAlcBuild(true));
 document.getElementById("btn-alc-slim-build").addEventListener("click", () => runSlimAppleAlcBuild(false));
 
-document.getElementById("btn-alc-lookup").addEventListener("click", async () => {
-  const q = document.getElementById("input-alc-lookup").value.trim();
+let alcLookupUserEdited = false;
+let alcLookupLastAutoQuery = "";
+
+async function runAppleAlcLookup(query, autoMeta = null) {
+  const q = (query || "").trim();
   const box = document.getElementById("alc-lookup-results");
-  if (!q) return;
+  if (!box || !q) return;
   try {
     const out = await api("/api/applealc/lookup-codec", "POST", { query: q });
     const rows = out.data || [];
+    const header = autoMeta
+      ? `<div class="muted small" style="margin-bottom:6px;">Auto-detected dari <strong>${escapeHtml(autoMeta.source)}</strong>: ${escapeHtml(autoMeta.name)}</div>`
+      : "";
     box.innerHTML = rows.length
-      ? rows
+      ? header +
+        rows
           .map((r) => `<div style="margin-bottom:6px;"><strong>${escapeHtml(r.name)}</strong> (<code>${escapeHtml(r.id)}</code>): <code>${(r.layouts || []).join(", ")}</code></div>`)
           .join("")
-      : `<span class="muted">Tidak ditemukan codec yang cocok dengan "${escapeHtml(q)}".</span>`;
+      : header + `<span class="muted">Tidak ditemukan codec yang cocok dengan "${escapeHtml(q)}".</span>`;
   } catch (e) {
-    showToast(e.message, true);
+    if (!autoMeta) showToast(e.message, true);
   }
+}
+
+function autoFillAppleAlcLookup() {
+  if (alcLookupUserEdited) return;
+  const input = document.getElementById("input-alc-lookup");
+  if (!input) return;
+  const codecs =
+    (appState && appState.detected_audio_codecs && appState.detected_audio_codecs.length
+      ? appState.detected_audio_codecs
+      : appleAlcState && appleAlcState.detected_audio_codecs) || [];
+  if (!codecs.length) return;
+  const first = codecs[0];
+  if (!first || !first.query) return;
+  if (input.value.trim() && input.value.trim() !== alcLookupLastAutoQuery) return;
+  if (alcLookupLastAutoQuery === first.query && input.value.trim() === first.query) return;
+  alcLookupLastAutoQuery = first.query;
+  input.value = first.query;
+  runAppleAlcLookup(first.query, first);
+}
+
+document.getElementById("input-alc-lookup")?.addEventListener("input", () => {
+  const val = document.getElementById("input-alc-lookup").value.trim();
+  alcLookupUserEdited = Boolean(val);
+});
+
+document.getElementById("input-alc-lookup")?.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    alcLookupUserEdited = true;
+    runAppleAlcLookup(ev.target.value);
+  }
+});
+
+document.getElementById("btn-alc-lookup").addEventListener("click", async () => {
+  const q = document.getElementById("input-alc-lookup").value.trim();
+  if (!q) return;
+  alcLookupUserEdited = true;
+  await runAppleAlcLookup(q);
 });
 
 // Init

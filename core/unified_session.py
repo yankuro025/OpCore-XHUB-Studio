@@ -2448,6 +2448,52 @@ class UnifiedSession:
             })
         return out
 
+    def get_detected_audio_codecs(self) -> List[Dict[str, str]]:
+        """Extract detected audio codec query/name from Hardware Report or DSDT for AppleALC Quick Lookup."""
+        found: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+        codec_re = re.compile(r"\b(ALC\d{3,4}[A-Z0-9]*|CX\d{4,5}|IDT\d{4}|VT\d{4}[A-Z]?|CS\d{4}|AD\d{4}[A-Z]?)\b", re.IGNORECASE)
+
+        def _add(query: str, name: str, source: str, priority: int = 1) -> None:
+            q = (query or "").strip()
+            if not q:
+                return
+            key = q.lower()
+            if key in seen:
+                return
+            seen.add(key)
+            found.append({"query": q, "name": name or q, "source": source, "_prio": priority})
+
+        hw = self.customized_hardware or self.hardware_report or {}
+        sound = hw.get("Sound") if isinstance(hw, dict) else None
+        if isinstance(sound, dict):
+            for sname, sinfo in sound.items():
+                sname_str = str(sname or "").strip()
+                dev_id = str((sinfo or {}).get("Device ID") or "").strip() if isinstance(sinfo, dict) else ""
+                m = codec_re.search(sname_str)
+                is_hdmi = any(k in sname_str.lower() for k in ("hdmi", "displayport", "radeon", "nvidia", "intel display", "amd high definition"))
+                prio = 2 if is_hdmi else 0
+                if dev_id and applealc_studio.lookup_codec_layouts(dev_id):
+                    _add(dev_id, sname_str or dev_id, "Hardware Report", prio)
+                elif m:
+                    _add(m.group(1).upper(), sname_str, "Hardware Report", prio)
+                elif dev_id and not is_hdmi:
+                    _add(dev_id, sname_str or dev_id, "Hardware Report", prio + 1)
+
+        if not found and isinstance(self.dsdt_hardware_summary, dict):
+            dsdt_sound = self.dsdt_hardware_summary.get("Sound")
+            if isinstance(dsdt_sound, dict):
+                for sname, sinfo in dsdt_sound.items():
+                    sname_str = str(sname or "").strip()
+                    m = codec_re.search(sname_str)
+                    if m:
+                        _add(m.group(1).upper(), sname_str, "DSDT", 0)
+                    elif sname_str:
+                        _add(sname_str, sname_str, "DSDT", 1)
+
+        found.sort(key=lambda x: x["_prio"])
+        return [{"query": x["query"], "name": x["name"], "source": x["source"]} for x in found]
+
     def get_state_summary(self) -> Dict[str, Any]:
         hw = self.customized_hardware or self.hardware_report or self.dsdt_hardware_summary or {}
         eff_plat = self.effective_platform()
@@ -2532,6 +2578,7 @@ class UnifiedSession:
             "xhub": self.get_xhub_state(),
             "pci_cosmetic": self.get_pci_cosmetic_state(),
             "brightness_keys": self.get_brightness_state(),
+            "detected_audio_codecs": self.get_detected_audio_codecs(),
             "unified_ssdt": {
                 "name": self.unified_ssdt_name,
                 "oem_id": self.unified_oem_id,
