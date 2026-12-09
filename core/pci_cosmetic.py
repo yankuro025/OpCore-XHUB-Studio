@@ -1245,8 +1245,10 @@ def _render_dsm_block(
         entries.append(("name", [f'"{_sanitize_asl_string(spoof_name)}"']))
     if layout_id is not None and int(layout_id) > 0:
         entries.append(("layout-id", [_u32_le_bytes_asl(int(layout_id))]))
-    if (layout_id is not None and int(layout_id) > 0) or (
-        "audio" in (dtype or "").lower() and "hdmi" not in (model or "").lower() and "dp" not in (model or "").lower()
+    if (
+        (layout_id is not None and int(layout_id) > 0)
+        or ("audio" in (dtype or "").lower() and "hdmi" not in (model or "").lower() and "dp" not in (model or "").lower())
+        or ("nvme" in (dtype or "").lower() or "non-volatile" in (dtype or "").lower())
     ):
         entries.append(("built-in", ["Buffer (One) { 0x00 }"]))
     dev_id_int = _parse_spoof_device_id(spoof_device_id)
