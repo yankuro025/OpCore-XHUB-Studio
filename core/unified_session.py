@@ -859,7 +859,14 @@ class UnifiedSession:
     ) -> Dict[str, Any]:
         """Auto-select ACPI Patches and/or Kexts directly from loaded DSDT/SSDT tables."""
         if not self.xhub_sources:
-            raise xhub.UserError("Load an ACPI folder or DSDT/SSDT first (Tab 4 or via Report.json).")
+            auto_dir = self.get_extracted_acpi_dir()
+            if auto_dir:
+                self.load_xhub_acpi([auto_dir], allow_no_usb=True)
+        if not self.xhub_sources:
+            raise xhub.UserError(
+                "Belum ada file DSDT/SSDT (.aml / .dsl) atau folder ACPI yang dimuat. "
+                "Muat terlebih dahulu di Tab 1 (Hardware & macOS) atau Tab 4 (XHUB USB Mapper)."
+            )
 
         analysis = self._apply_dsdt_signals(
             apply_patches=apply_patches,

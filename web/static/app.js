@@ -1033,6 +1033,27 @@ document.getElementById("select-platform-mode").addEventListener("change", async
 
 async function runDsdtAutoDetect(applyPatches, applyKexts) {
   try {
+    if (!appState?.acpi_loaded && !(appState?.xhub?.acpi_paths || []).length) {
+      const extracted = appState?.xhub?.extracted_acpi_dir || "";
+      if (extracted) {
+        await api("/api/xhub/load-acpi", "POST", { path: extracted, allow_no_usb: true });
+      } else {
+        const picked = await api("/api/browse", "POST", {
+          mode: "file",
+          multiple: true,
+          title: "Select DSDT / SSDT (.aml or .dsl) for Auto-Detect",
+          filetypes: [
+            ["ACPI / DSDT Files", "*.aml *.dsl"],
+            ["AML Binary", "*.aml"],
+            ["DSL Source", "*.dsl"],
+            ["All Files", "*.*"],
+          ],
+        });
+        const files = (picked.paths && picked.paths.length) ? picked.paths : (picked.path ? [picked.path] : []);
+        if (!files.length) return;
+        await api("/api/xhub/load-acpi", "POST", { paths: files, allow_no_usb: true });
+      }
+    }
     const res = await api("/api/dsdt/auto-detect", "POST", {
       apply_patches: applyPatches,
       apply_kexts: applyKexts,
