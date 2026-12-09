@@ -37,32 +37,32 @@ class PCIVendor:
 
 # Standard PCI Base Class / Subclass -> macOS System Information device_type labels
 PCI_CLASS_NAMES: Dict[Tuple[int, int], str] = {
-    (0x01, 0x01): "IDE interface",
-    (0x01, 0x04): "RAID bus controller",
-    (0x01, 0x06): "SATA controller",
-    (0x01, 0x08): "Non-Volatile memory controller",
-    (0x02, 0x00): "Ethernet controller",
-    (0x02, 0x80): "Network controller",
-    (0x03, 0x00): "VGA compatible controller",
-    (0x03, 0x02): "3D controller",
-    (0x03, 0x80): "Display controller",
-    (0x04, 0x01): "Multimedia audio controller",
-    (0x04, 0x03): "Audio device",
-    (0x04, 0x80): "Multimedia controller",
-    (0x05, 0x00): "RAM memory",
-    (0x06, 0x00): "Host bridge",
-    (0x06, 0x01): "ISA bridge",
-    (0x06, 0x04): "PCI bridge",
-    (0x07, 0x80): "Communication controller",
-    (0x08, 0x05): "SD Host controller",
-    (0x08, 0x80): "System peripheral",
-    (0x0C, 0x03): "USB controller",
-    (0x0C, 0x05): "SMBus",
-    (0x0C, 0x80): "Serial bus controller",
-    (0x0D, 0x11): "Bluetooth controller",
-    (0x0D, 0x80): "Wireless controller",
-    (0x10, 0x80): "Encryption controller",
-    (0x11, 0x80): "Signal processing controller",
+    (0x01, 0x01): "IDE Controller",
+    (0x01, 0x04): "RAID Controller",
+    (0x01, 0x06): "SATA Controller",
+    (0x01, 0x08): "NVME Controller",
+    (0x02, 0x00): "Ethernet",
+    (0x02, 0x80): "Airport",
+    (0x03, 0x00): "Display Controller",
+    (0x03, 0x02): "Display Controller",
+    (0x03, 0x80): "Display Controller",
+    (0x04, 0x01): "Audio Controller",
+    (0x04, 0x03): "Audio Controller",
+    (0x04, 0x80): "Multimedia Controller",
+    (0x05, 0x00): "SRAM Controller",
+    (0x06, 0x00): "Host Bridge",
+    (0x06, 0x01): "ISA Bridge",
+    (0x06, 0x04): "PCI Bridge",
+    (0x07, 0x80): "IMEI Controller",
+    (0x08, 0x05): "Card Reader",
+    (0x08, 0x80): "Gaussian Mixture Model",
+    (0x0C, 0x03): "USB Controller",
+    (0x0C, 0x05): "SMBus Controller",
+    (0x0C, 0x80): "SPI Controller",
+    (0x0D, 0x11): "Bluetooth Controller",
+    (0x0D, 0x80): "Airport",
+    (0x10, 0x80): "Encryption Controller",
+    (0x11, 0x80): "Thermal Controller",
 }
 
 PCI_BASE_CLASS_FALLBACK: Dict[int, str] = {
@@ -331,8 +331,10 @@ def _pick_child_endpoint_name(leaf: str, device_type: str, existing_children: Se
         candidates = ["SSD0", "NVME", "NVM0", "DEV0"]
     elif "ethernet" in dtype_l:
         candidates = ["GIGE", "ETH0", "LAN0", "DEV0"]
-    elif "network" in dtype_l or "wireless" in dtype_l:
+    elif "network" in dtype_l or "wireless" in dtype_l or "airport" in dtype_l:
         candidates = ["ARPT", "WLAN", "WIF0", "DEV0"]
+    elif "card reader" in dtype_l or "sd" in dtype_l:
+        candidates = ["SDHC", "SDXC", "CARD", "DEV0"]
     elif "display" in dtype_l or "vga" in dtype_l or leaf_u == "PEG1":
         candidates = ["PEGX", "GFX0", "GPU0", "DEV0"]
     else:

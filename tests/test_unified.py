@@ -465,7 +465,7 @@ class TestUnifiedApp(unittest.TestCase):
             "Internal@0,28,0/0,0",
         )
         self.assertEqual(pci_cosmetic.shadow_id_from_name("pci8086,9b41"), (0x9B41 << 16) | 0x8086)
-        self.assertEqual(pci_cosmetic.class_code_to_device_type(0x028000), "Network controller")
+        self.assertEqual(pci_cosmetic.class_code_to_device_type(0x028000), "Airport")
         self.assertEqual(
             pci_cosmetic.normalize_acpi_path_for_asl("\\_SB.PCI0.RP01.PXSX"),
             "\\_SB_.PCI0.RP01.PXSX",
