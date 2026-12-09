@@ -1518,6 +1518,11 @@ def generate_pci_cosmetic_dsl(
             repl_name = dev.target_device_name or "COSM"
             pci_adr = _pci_adr_from_device_path(dev.device_path) or 0
             is_sata_repl = repl_name in ("SATA", "SATX") or (dev.class_code >> 8) == 0x0106
+            is_smbus_repl = (
+                repl_name in ("SBUX", "SMBU", "SBUS")
+                or oem_leaf.upper().rstrip("_") in ("SBUS", "SMBU")
+                or (dev.class_code >> 8) == 0x0C05
+            )
             # Only apply Intel AHCI spoof (pci8086,a182) when vendor is confirmed Intel 0x8086
             sata_spoof_name = "pci8086,a182" if (is_sata_repl and dev.vendor_id == PCIVendor.INTEL) else ""
             lines.extend([
@@ -1555,6 +1560,29 @@ def generate_pci_cosmetic_dsl(
                         '                Name (_CID, "hdd-power-off")',
                         "            }",
                     ])
+            if is_smbus_repl:
+                lines.extend([
+                    "",
+                    "            // Native AppleSMBusPCI / AppleSMBusController child device",
+                    "            Device (BUS0)",
+                    "            {",
+                    '                Name (_CID, "smbus")',
+                    "                Name (_ADR, Zero)",
+                    "                Device (DVL0)",
+                    "                {",
+                    "                    Name (_ADR, 0x57)",
+                    '                    Name (_CID, "diagsvault")',
+                    "                    Method (_DSM, 4, NotSerialized)",
+                    "                    {",
+                    "                        If (!Arg2)",
+                    "                        {",
+                    "                            Return (Buffer (One) { 0x03 })",
+                    "                        }",
+                    '                        Return (Package (0x02) { "address", 0x57 })',
+                    "                    }",
+                    "                }",
+                    "            }",
+                ])
             lines.extend(["        }", "    }", ""])
 
     # Emit grouped GPU PCIe Switch devices (e.g. PEG1.PEGP -> BRG0 -> GFX0 + HDAU, or AMD GPP8 -> BRG0 -> BRG1 -> GFX0 + HDAU)

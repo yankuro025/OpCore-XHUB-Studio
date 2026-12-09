@@ -1374,10 +1374,37 @@ class UnifiedSession:
 
         devs = self._merge_pci_devices(report_devs, win_devs, skip_secondary_bridges=True)
         pci_cosmetic.apply_conflict_checks(devs, acpi_sources=self._get_loaded_acpi_sources())
+        self._auto_fill_pci_audio_layout(devs)
         self.pci_cosmetic_devices = devs
         active_cnt = sum(1 for d in devs if d.enabled and d.can_enable)
         self.log(f"PCI Cosmetic (Report + Windows merged): {len(devs)} endpoint(s), {active_cnt} ready for Full SSDT.")
         return self.get_pci_cosmetic_state()
+
+    def _auto_fill_pci_audio_layout(self, devs: List[pci_cosmetic.PCICosmeticDevice]) -> None:
+        """Auto-fill SSDT layout-id on onboard HDA audio device (HDEF/HDAS) when a known codec is detected."""
+        codecs = self.get_detected_audio_codecs()
+        if not codecs:
+            return
+        matches = applealc_studio.lookup_codec_layouts(codecs[0]["query"])
+        if not matches or not matches[0].get("layouts"):
+            return
+        first_layout = matches[0]["layouts"][0]
+        if not isinstance(first_layout, int) or first_layout <= 0:
+            return
+        for d in devs:
+            if d.layout_id is not None:
+                continue
+            name_l = (d.name or "").lower()
+            leaf_u = d.acpi_path.rpartition(".")[2].upper().rstrip("_")
+            is_hdmi = any(k in name_l for k in ("hdmi", "displayport", "navi", "radeon", "nvidia"))
+            is_hda = (not is_hdmi) and (
+                leaf_u in ("HDEF", "HDAS", "AZAL")
+                or d.target_device_name in ("HDEF",)
+                or (d.class_code >> 8) == 0x0403
+            )
+            if is_hda:
+                d.layout_id = first_layout
+                break
 
     def load_pci_cosmetic_from_dsdt(
         self,
