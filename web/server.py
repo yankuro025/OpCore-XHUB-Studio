@@ -654,6 +654,11 @@ def make_handler(session: UnifiedSession):
                     reg_path = diagnostics_studio.export_windows_utc_reg(session.result_dir)
                     self._send_json({"ok": True, "data": {"reg_path": reg_path}})
 
+                elif path == "/api/diagnostics/export-ptswak":
+                    from core import diagnostics_studio
+                    res = diagnostics_studio.export_ssdt_ptswak(session.result_dir)
+                    self._send_json({"ok": True, "data": res})
+
                 elif path == "/api/applealc/slim/scan-source":
                     res = session.applealc.scan_applealc_source(str(body.get("source_dir") or ""))
                     self._send_json({"ok": True, "data": res})

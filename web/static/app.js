@@ -3476,6 +3476,15 @@ document.getElementById("btn-diag-export-utc")?.addEventListener("click", async 
   }
 });
 
+document.getElementById("btn-diag-export-ptswak")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/diagnostics/export-ptswak", "POST", {});
+    showToast(`Exported SSDT-PTSWAK -> ${res.data.dsl_path} (+ ${res.data.renames_plist})`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
 // Init
 refreshState();
 loadOcatState();

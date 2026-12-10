@@ -294,3 +294,77 @@ def export_windows_utc_reg(results_dir: Path) -> str:
     reg_path = out_dir / "Fix_Windows_UTC_TimeSync.reg"
     reg_path.write_text(generate_windows_utc_reg(), encoding="utf-8")
     return str(reg_path)
+
+
+def generate_ssdt_ptswak() -> Dict[str, Any]:
+    """Generate conditional SSDT-PTSWAK.dsl + required OpenCore ACPI binary rename patches."""
+    dsl = """/*
+ * SSDT-PTSWAK.dsl — Conditional Sleep/Wake (_PTS & _WAK) Hook
+ * KAPAN PERLU DIPAKAI (KONDISI TERTENTU SAJA):
+ *  1. Laptop / PC mengalami black screen atau freeze saat bangun dari Sleep (Wake).
+ *  2. Laptop dual-GPU (Optimus/Switchable) yang dGPU-nya menyala kembali setelah Sleep.
+ *  3. Lampu power tetap menyala / fan tetap berputar saat masuk Sleep.
+ *  * JANGAN dipasang jika Sleep/Wake kamu sudah berjalan normal.
+ *
+ * Wajib disertai binary rename di config.plist -> ACPI -> Patch:
+ *  - _PTS to ZPTS (Find: 5F50545301 -> Replace: 5A50545301)
+ *  - _WAK to ZWAK (Find: 5F57414B01 -> Replace: 5A57414B01)
+ */
+DefinitionBlock ("", "SSDT", 2, "OCXH", "PTSWAK", 0x00000000)
+{
+    External (ZPTS, MethodObj)    // 1 Arguments
+    External (ZWAK, MethodObj)    // 1 Arguments
+
+    Method (_PTS, 1, NotSerialized)
+    {
+        If (_OSI ("Darwin"))
+        {
+            // Hook sebelum Sleep (S3/S4/S5) — tambahkan call _OFF dGPU jika diperlukan
+            If ((Arg0 == 0x05))
+            {
+                // Shutdown S5 guard
+            }
+        }
+        ZPTS (Arg0)
+    }
+
+    Method (_WAK, 1, NotSerialized)
+    {
+        Local0 = ZWAK (Arg0)
+        If (_OSI ("Darwin"))
+        {
+            // Hook setelah Wake — tambahkan re-init device / dGPU _OFF jika diperlukan
+        }
+        Return (Local0)
+    }
+}
+"""
+    renames = [
+        {
+            "Comment": "Rename _PTS to ZPTS (for SSDT-PTSWAK)",
+            "Count": 0,
+            "Enabled": True,
+            "Find": bytes.fromhex("5F50545301"),
+            "Replace": bytes.fromhex("5A50545301"),
+        },
+        {
+            "Comment": "Rename _WAK to ZWAK (for SSDT-PTSWAK)",
+            "Count": 0,
+            "Enabled": True,
+            "Find": bytes.fromhex("5F57414B01"),
+            "Replace": bytes.fromhex("5A57414B01"),
+        },
+    ]
+    return {"dsl": dsl, "renames": renames}
+
+
+def export_ssdt_ptswak(results_dir: Path) -> Dict[str, str]:
+    out_dir = Path(results_dir) / "Diagnostics"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data = generate_ssdt_ptswak()
+    dsl_path = out_dir / "SSDT-PTSWAK.dsl"
+    plist_path = out_dir / "SSDT-PTSWAK_Renames.plist"
+    dsl_path.write_text(data["dsl"], encoding="utf-8")
+    with plist_path.open("wb") as f:
+        plistlib.dump({"ACPI": {"Patch": data["renames"]}}, f, sort_keys=False)
+    return {"dsl_path": str(dsl_path), "renames_plist": str(plist_path)}

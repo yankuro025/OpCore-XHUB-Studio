@@ -1256,6 +1256,12 @@
           <div class="card">
             <h3>2. Sleep / Wake &amp; <code>pmset</code> Analyzer</h3>
             <div id="diag-sleep-box" class="small muted">Klik Refresh Live Diagnostics untuk mengecek.</div>
+            <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border-color,#2a2f3a);">
+              <div class="small muted" style="margin-bottom:6px;">
+                <strong>Kondisi Tertentu — <code>SSDT-PTSWAK</code> (Opsional):</strong> Hanya dipakai jika Sleep/Wake bermasalah (black screen saat wake, fan tetap menyala saat sleep, atau dGPU laptop nyala lagi setelah wake). Jangan dipasang jika Sleep sudah normal.
+              </div>
+              <button class="btn btn-sm btn-secondary" id="btn-diag-export-ptswak">Export SSDT-PTSWAK + Rename Patch</button>
+            </div>
           </div>
         </div>
 
