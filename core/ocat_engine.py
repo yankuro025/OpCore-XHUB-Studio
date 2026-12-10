@@ -506,6 +506,111 @@ class OCATEngine:
         self.dirty = True
         return {"changes": changes, "boot_args": new_ba}
 
+    # ----- OpenCore Themes (chris1111/My-Simple-OC-Themes) -----
+
+    CHRIS1111_THEMES_URL = "https://chris1111.github.io/My-Simple-OC-Themes/"
+    CHRIS1111_THEMES_ZIP = "https://github.com/chris1111/My-Simple-OC-Themes/raw/master/OC%20Themes%20Install.zip"
+
+    def list_oc_themes(self) -> Dict[str, Any]:
+        """List installed OpenCore PickerVariant themes in loaded EFI/OC/Resources/Image + chris1111 catalog."""
+        installed: List[str] = []
+        if self.config_path:
+            img_dir = Path(self.config_path).parent / "Resources" / "Image"
+            if img_dir.is_dir():
+                for vendor_dir in sorted(img_dir.iterdir()):
+                    if not vendor_dir.is_dir() or vendor_dir.name.startswith("."):
+                        continue
+                    for theme_dir in sorted(vendor_dir.iterdir()):
+                        if theme_dir.is_dir() and not theme_dir.name.startswith("."):
+                            installed.append(f"{vendor_dir.name}\\{theme_dir.name}")
+        curated = [
+            "Acidanthera\\GoldenGate",
+            "Acidanthera\\Syrah",
+            "Acidanthera\\Chardonnay",
+            "chris1111\\Flavours-Wonderfull",
+            "chris1111\\Simple-Dark",
+            "chris1111\\Simple-Light",
+        ]
+        current_variant = ""
+        if self.config_data:
+            current_variant = str(self.config_data.get("Misc", {}).get("Boot", {}).get("PickerVariant") or "")
+        return {
+            "gallery_url": self.CHRIS1111_THEMES_URL,
+            "current_variant": current_variant,
+            "installed": installed,
+            "curated": curated,
+        }
+
+    def apply_oc_theme(self, picker_variant: str, picker_attributes: int = 145) -> Dict[str, Any]:
+        """Set Misc->Boot PickerVariant, PickerMode=External, PickerAttributes=145, ShowPicker=True."""
+        if not self.config_data:
+            raise ValueError("Load a config.plist first.")
+        variant = (picker_variant or "").strip()
+        if not variant:
+            raise ValueError("Pilih atau ketik PickerVariant tema terlebih dahulu (contoh: chris1111\\Flavours-Wonderfull).")
+        boot = self.config_data.setdefault("Misc", {}).setdefault("Boot", {})
+        boot["PickerMode"] = "External"
+        boot["ShowPicker"] = True
+        boot["PickerVariant"] = variant
+        boot["PickerAttributes"] = int(picker_attributes)
+        for drv in self.config_data.get("UEFI", {}).get("Drivers") or []:
+            if isinstance(drv, dict) and str(drv.get("Path", "")).lower() == "opencanopy.efi":
+                drv["Enabled"] = True
+        self.dirty = True
+        return {"picker_variant": variant, "picker_mode": "External", "picker_attributes": int(picker_attributes)}
+
+    def install_chris1111_theme_pack(self, zip_path: Optional[str] = None) -> Dict[str, Any]:
+        """Download (or import local) chris1111/My-Simple-OC-Themes zip into EFI/OC/Resources/Image/."""
+        if not self.config_path:
+            raise ValueError("Load a config.plist first so we know the target EFI/OC/Resources folder.")
+        oc_dir = Path(self.config_path).parent
+        img_root = oc_dir / "Resources" / "Image"
+        img_root.mkdir(parents=True, exist_ok=True)
+
+        tmp_zip: Optional[Path] = None
+        try:
+            if zip_path and Path(zip_path).is_file():
+                src_zip = Path(zip_path)
+            else:
+                tmp_zip = Path(tempfile.mkstemp(suffix=".zip")[1])
+                req = urllib.request.Request(
+                    self.CHRIS1111_THEMES_ZIP,
+                    headers={"User-Agent": "OpCore-XHUB-Studio"},
+                )
+                with urllib.request.urlopen(req, timeout=30) as resp, tmp_zip.open("wb") as out:
+                    shutil.copyfileobj(resp, out)
+                src_zip = tmp_zip
+
+            extracted = 0
+            with zipfile.ZipFile(src_zip, "r") as zf:
+                for member in zf.infolist():
+                    if member.is_dir() or "__MACOSX" in member.filename:
+                        continue
+                    parts = Path(member.filename).parts
+                    # Look for Resources/Image/<vendor>/<theme>/... or Image/<vendor>/<theme>/...
+                    idx = None
+                    for i, part in enumerate(parts):
+                        if part == "Image" and i + 2 < len(parts):
+                            idx = i + 1
+                            break
+                    if idx is None:
+                        continue
+                    rel = Path(*parts[idx:])
+                    dst = img_root / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member, "r") as src_f, dst.open("wb") as dst_f:
+                        shutil.copyfileobj(src_f, dst_f)
+                    extracted += 1
+        finally:
+            if tmp_zip and tmp_zip.exists():
+                try:
+                    tmp_zip.unlink()
+                except OSError:
+                    pass
+
+        themes = self.list_oc_themes()
+        return {"extracted_files": extracted, "installed": themes["installed"], "gallery_url": self.CHRIS1111_THEMES_URL}
+
     def _validate_python_fallback(self, plist_path: str) -> Dict[str, Any]:
         issues: List[str] = []
         try:

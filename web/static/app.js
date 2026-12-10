@@ -3523,6 +3523,31 @@ document.getElementById("btn-ocat-daily-driver")?.addEventListener("click", asyn
   }
 });
 
+document.getElementById("btn-ocat-themes")?.addEventListener("click", async () => {
+  try {
+    const tRes = await api("/api/ocat/themes");
+    const info = tRes.data || {};
+    const allChoices = [...new Set([...(info.installed || []), ...(info.curated || [])])];
+    const current = info.current_variant || allChoices[0] || "chris1111\\Flavours-Wonderfull";
+    const choice = window.prompt(
+      `OpenCore Themes (chris1111/My-Simple-OC-Themes)\nGaleri: ${info.gallery_url}\n\nTerpasang di EFI: ${(info.installed || []).join(", ") || "(belum ada)"}\n\nMasukkan PickerVariant (atau ketik "DOWNLOAD" untuk unduh paket chris1111 ke EFI/OC/Resources/Image):`,
+      current
+    );
+    if (!choice) return;
+    if (choice.trim().toUpperCase() === "DOWNLOAD") {
+      showToast("Mengunduh paket tema chris1111/My-Simple-OC-Themes...");
+      const ins = await api("/api/ocat/themes/install", "POST", {});
+      showToast(`Extracted ${ins.data.extracted_files} file tema! Terpasang: ${(ins.data.installed || []).join(", ") || "Cek Resources/Image"}`);
+      return;
+    }
+    const appRes = await api("/api/ocat/themes/apply", "POST", { picker_variant: choice.trim(), picker_attributes: 145 });
+    await loadOcatState();
+    showToast(`Tema OpenCore diatur ke "${appRes.data.picker_variant}" (PickerMode=External, Attributes=145). Klik Save!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
 // Init
 refreshState();
 loadOcatState();

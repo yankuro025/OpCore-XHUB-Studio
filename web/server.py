@@ -211,6 +211,8 @@ def make_handler(session: UnifiedSession):
                     self._send_json({"ok": True, "data": session.preview_pci_cosmetic_dsl()})
                 elif path == "/api/ocat/state":
                     self._send_json({"ok": True, "data": session.ocat.get_state()})
+                elif path == "/api/ocat/themes":
+                    self._send_json({"ok": True, "data": session.ocat.list_oc_themes()})
                 elif path == "/api/ocat/updates":
                     self._send_json({"ok": True, "data": session.ocat.check_efi_updates()})
                 elif path == "/api/ocat/esp":
@@ -671,6 +673,17 @@ def make_handler(session: UnifiedSession):
 
                 elif path == "/api/ocat/daily-driver":
                     res = session.ocat.apply_daily_driver_mode()
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/ocat/themes/apply":
+                    res = session.ocat.apply_oc_theme(
+                        str(body.get("picker_variant") or ""),
+                        picker_attributes=int(body.get("picker_attributes") or 145),
+                    )
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/ocat/themes/install":
+                    res = session.ocat.install_chris1111_theme_pack(body.get("zip_path"))
                     self._send_json({"ok": True, "data": res})
 
                 elif path == "/api/applealc/slim/scan-source":
