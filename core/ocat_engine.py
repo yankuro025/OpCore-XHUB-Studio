@@ -26,6 +26,9 @@ import plistlib
 import re
 import shutil
 import subprocess
+import tempfile
+import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
