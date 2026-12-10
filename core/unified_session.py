@@ -33,6 +33,8 @@ from Scripts.datasets import chipset_data, mac_model_data, os_data
 
 from core import applealc_studio
 from core import brightness_keys
+from core import diagnostics_studio
+from core import hidpi_studio
 from core import macos_scanner
 from core import pci_cosmetic
 from core import xhub_engine as xhub
@@ -124,10 +126,11 @@ class UnifiedSession:
         self.bkey_config: brightness_keys.BrightnessKeyConfig = brightness_keys.BrightnessKeyConfig()
         self.bkey_scan_info: Dict[str, Any] = brightness_keys.scan_dsdt_brightness_paths(())
 
-        # OCAuxiliaryTools (OCAT), MacRecovery & AppleALC Audio Studio engines
+        # OCAuxiliaryTools (OCAT), MacRecovery, AppleALC Audio & HiDPI Studios
         self.ocat = OCATEngine(str(self.root_dir))
         self.macrecovery = MacRecoveryEngine(str(self.root_dir))
         self.applealc = applealc_studio.AppleALCStudio(self.root_dir)
+        self.hidpi = hidpi_studio.HiDPIStudioState(self.result_dir)
         default_plist = self.result_dir / "EFI" / "OC" / "config.plist"
         if default_plist.is_file():
             try:
@@ -2172,6 +2175,7 @@ class UnifiedSession:
                         f"and {tidy_stats['pruned_folders']} unused PlugIn folder(s); {tidy_stats['kept_entries']} active."
                     )
 
+            self._apply_tahoe_config_guards(config_data)
             self.u.write_file(str(config_file), config_data)
 
             # Step 8: Clean up unused drivers/resources/tools
@@ -2201,6 +2205,31 @@ class UnifiedSession:
             raise
         finally:
             self.build_status["running"] = False
+
+    def _apply_tahoe_config_guards(self, config_data: dict) -> None:
+        """Apply macOS 26 Tahoe Auto-Guards (Intel BT -ibtcompatbeta & Broadcom VT-d DisableIoMapper)."""
+        try:
+            major = int(str(self.macos_version or "0").split(".", 1)[0])
+        except ValueError:
+            major = 0
+        enabled_kexts = {
+            Path(str(k.get("BundlePath", ""))).name.lower()
+            for k in (config_data.get("Kernel", {}).get("Add") or [])
+            if isinstance(k, dict) and k.get("Enabled")
+        }
+        if major >= 25 and "intelbluetoothfirmware.kext" in enabled_kexts:
+            nv = config_data.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
+                "7C436110-AB2A-4BBB-A880-FE41995C9F82", {}
+            )
+            ba = str(nv.get("boot-args") or "").strip()
+            if "-ibtcompatbeta" not in ba.split():
+                nv["boot-args"] = (ba + " -ibtcompatbeta").strip()
+                self.log("Tahoe 26 Auto-Guard: added -ibtcompatbeta for IntelBluetoothFirmware.kext.")
+        if "applebcmwlancompanion.kext" in enabled_kexts:
+            quirks = config_data.setdefault("Kernel", {}).setdefault("Quirks", {})
+            if quirks.get("DisableIoMapper") is not False:
+                quirks["DisableIoMapper"] = False
+                self.log("Tahoe 26 Auto-Guard: set Kernel->Quirks->DisableIoMapper=False (VT-d required by AppleBCMWLANCompanion).")
 
     def _cleanup_unused_efi_files(self, config_data: dict) -> None:
         files_to_remove = []

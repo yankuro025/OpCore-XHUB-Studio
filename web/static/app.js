@@ -3264,8 +3264,222 @@ document.getElementById("btn-alc-lookup").addEventListener("click", async () => 
   await runAppleAlcLookup(q);
 });
 
+// =========================================================================
+// HiDPI Display Studio & Post-Install Diagnostics
+// =========================================================================
+let hidpiState = null;
+
+async function loadHidpiState() {
+  try {
+    const res = await api("/api/hidpi/state");
+    hidpiState = res.data;
+    renderHidpiStudio();
+  } catch (e) {
+    // Non-fatal
+  }
+}
+
+function renderHidpiStudio() {
+  const st = hidpiState;
+  if (!st) return;
+  const dSel = document.getElementById("select-hidpi-display");
+  if (dSel) {
+    const opts = ['<option value="">(Input Manual Hex)</option>'].concat(
+      (st.displays || []).map(
+        (d, i) => `<option value="${i}">${escapeHtml(d.name)} (Vendor: ${d.vendor_hex}, Product: ${d.product_hex})</option>`
+      )
+    );
+    dSel.innerHTML = opts.join("");
+    if ((st.displays || []).length && !document.getElementById("input-hidpi-vid").value.trim()) {
+      const first = st.displays[0];
+      dSel.value = "0";
+      document.getElementById("input-hidpi-vid").value = first.vendor_hex;
+      document.getElementById("input-hidpi-pid").value = first.product_hex;
+      if (!document.getElementById("input-hidpi-name").value.trim()) {
+        document.getElementById("input-hidpi-name").value = "Pro Display XDR";
+      }
+    }
+  }
+  const pSel = document.getElementById("select-hidpi-preset");
+  if (pSel && !pSel.options.length) {
+    pSel.innerHTML = (st.resolution_presets || [])
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+      .join("");
+    pSel.value = "1440p";
+  }
+  const iSel = document.getElementById("select-hidpi-icon");
+  if (iSel && !iSel.options.length) {
+    iSel.innerHTML = (st.icon_presets || [])
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+      .join("");
+    iSel.value = "pro_display_xdr";
+  }
+}
+
+document.getElementById("select-hidpi-display")?.addEventListener("change", (ev) => {
+  const idx = ev.target.value;
+  if (idx === "" || !hidpiState?.displays?.[Number(idx)]) return;
+  const d = hidpiState.displays[Number(idx)];
+  document.getElementById("input-hidpi-vid").value = d.vendor_hex;
+  document.getElementById("input-hidpi-pid").value = d.product_hex;
+});
+
+function _getHidpiFormPayload() {
+  return {
+    vendor_id: document.getElementById("input-hidpi-vid").value.trim(),
+    product_id: document.getElementById("input-hidpi-pid").value.trim(),
+    preset_id: document.getElementById("select-hidpi-preset").value,
+    custom_resolutions: document.getElementById("input-hidpi-custom").value.trim(),
+    icon_preset_id: document.getElementById("select-hidpi-icon").value,
+    display_name: document.getElementById("input-hidpi-name").value.trim(),
+  };
+}
+
+document.getElementById("btn-hidpi-scan")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/hidpi/scan", "POST", {});
+    await loadHidpiState();
+    showToast(`Terdeteksi ${(res.data || []).length} monitor aktif.`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-hidpi-generate")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/hidpi/generate", "POST", _getHidpiFormPayload());
+    const d = res.data;
+    document.getElementById("hidpi-preview-box").textContent = d.plist_xml;
+    document.getElementById("hidpi-export-status").textContent =
+      `Target: ${d.target_path} (${(d.resolutions || []).join(", ")})`;
+    showToast(`Profil HiDPI ${d.display_name} (${d.vendor_hex}:${d.product_hex}) siap!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-hidpi-export")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/hidpi/export", "POST", _getHidpiFormPayload());
+    const d = res.data;
+    document.getElementById("hidpi-export-status").textContent = `Exported -> ${d.output_dir}`;
+    showToast(`HiDPI bundle di-export ke ${d.output_dir} (jalankan install_hidpi.command)!`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+async function loadDiagnosticsState() {
+  try {
+    const res = await api("/api/diagnostics/state");
+    const d = res.data || {};
+    const iBox = document.getElementById("diag-iservices-box");
+    if (iBox) {
+      const isrv = d.iservices || {};
+      if (!isrv.supported) {
+        iBox.innerHTML = `<span class="muted">${escapeHtml(isrv.summary || "Hanya tersedia di macOS.")}</span>`;
+      } else {
+        iBox.innerHTML = (isrv.checks || [])
+          .map(
+            (c) => `<div style="margin-bottom:8px;">
+              <span class="badge ${c.ok ? "badge-success" : "badge-warn"}">${c.ok ? "OK" : "CHECK"}</span>
+              <strong>${escapeHtml(c.name)}</strong><br/>
+              <code>${escapeHtml(c.detail)}</code><br/>
+              <span class="muted">${escapeHtml(c.hint)}</span>
+            </div>`
+          )
+          .join("");
+      }
+    }
+    const sBox = document.getElementById("diag-sleep-box");
+    if (sBox) {
+      const sw = d.sleep_wake || {};
+      const issuesHtml = (sw.issues || []).length
+        ? (sw.issues || [])
+            .map((x) => `<div style="margin-bottom:6px;"><span class="badge badge-warn">${escapeHtml(x.key)}=${escapeHtml(x.current)}</span> ${escapeHtml(x.message)}</div>`)
+            .join("")
+        : `<div class="badge badge-success" style="margin-bottom:6px;">Setelan pmset aman!</div>`;
+      const wakesHtml = (sw.wake_reasons || []).length
+        ? `<div style="margin-top:8px;"><strong>Recent Wake Log:</strong><pre class="code-box" style="max-height:110px;font-size:11px;">${escapeHtml(sw.wake_reasons.join("\n"))}</pre></div>`
+        : "";
+      sBox.innerHTML =
+        issuesHtml +
+        `<div style="margin-top:6px;"><strong>Safe Hackintosh pmset command:</strong><br/><code>${escapeHtml(sw.recommended_cmd || "")}</code></div>` +
+        wakesHtml;
+    }
+    const pSel = document.getElementById("select-diag-panic-file");
+    if (pSel) {
+      const logs = d.panic_logs || [];
+      pSel.innerHTML = ['<option value="">-- Pilih file .panic dari /Library/Logs/DiagnosticReports --</option>']
+        .concat(logs.map((l) => `<option value="${escapeHtml(l.path)}">${escapeHtml(l.name)} (${l.size} bytes)</option>`))
+        .join("");
+    }
+  } catch (e) {
+    // Non-fatal
+  }
+}
+
+function renderPanicAnalysis(res) {
+  const box = document.getElementById("diag-panic-result");
+  if (!box || !res) return;
+  const fHtml = (res.findings || []).length
+    ? res.findings
+        .map(
+          (f) => `<div style="margin-bottom:8px;">
+            <span class="badge ${f.severity === "critical" ? "badge-danger" : "badge-warn"}">${escapeHtml(f.severity.toUpperCase())}</span>
+            <strong>${escapeHtml(f.title)}</strong><br/>
+            <span>${escapeHtml(f.fix)}</span>
+          </div>`
+        )
+        .join("")
+    : `<div class="muted">${escapeHtml(res.summary || "Tidak ditemukan pola panic khusus.")}</div>`;
+  const kHtml = (res.suspect_kexts || []).length
+    ? `<div style="margin-top:6px;"><strong>Suspect Kexts:</strong> <code>${escapeHtml(res.suspect_kexts.join(", "))}</code></div>`
+    : "";
+  const pLine = res.panic_line ? `<div style="margin-bottom:6px;"><code>${escapeHtml(res.panic_line)}</code></div>` : "";
+  box.innerHTML = `<div><strong>Sumber:</strong> ${escapeHtml(res.source || "")}</div>` + pLine + fHtml + kHtml;
+}
+
+document.getElementById("btn-diag-refresh")?.addEventListener("click", async () => {
+  await loadDiagnosticsState();
+  showToast("Live Diagnostics diperbarui!");
+});
+
+document.getElementById("btn-diag-analyze-file")?.addEventListener("click", async () => {
+  const path = document.getElementById("select-diag-panic-file").value;
+  if (!path) return showToast("Pilih file .panic terlebih dahulu.", true);
+  try {
+    const res = await api("/api/diagnostics/analyze-panic", "POST", { path });
+    renderPanicAnalysis(res.data);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-diag-analyze-text")?.addEventListener("click", async () => {
+  const text = document.getElementById("input-diag-panic-text").value.trim();
+  if (!text) return showToast("Tempel log panic terlebih dahulu.", true);
+  try {
+    const res = await api("/api/diagnostics/analyze-panic", "POST", { text });
+    renderPanicAnalysis(res.data);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-diag-export-utc")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/diagnostics/export-utc-reg", "POST", {});
+    showToast(`Exported Windows UTC Time Sync -> ${res.data.reg_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
 // Init
 refreshState();
 loadOcatState();
 loadMacRecoveryState();
 loadAppleAlcState();
+loadHidpiState();
+loadDiagnosticsState();

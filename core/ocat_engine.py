@@ -379,13 +379,16 @@ class OCATEngine:
                         continue
                     issues.append(ln)
                 ok = (proc.returncode == 0) and (len(issues) == 0 or "No issues found" in raw)
+                sanity = self.audit_preboot_sanity(target)
+                all_issues = ([] if ok else issues) + sanity["errors"]
                 return {
-                    "ok": ok,
-                    "engine": "ocvalidate",
+                    "ok": ok and len(sanity["errors"]) == 0,
+                    "engine": "ocvalidate+sanity",
                     "ocvalidate_path": ocval,
                     "opencore_version": oc_ver or self.get_cached_opencore_version(),
-                    "issue_count": 0 if ok else max(len(issues), 1),
-                    "issues": [] if ok else issues,
+                    "issue_count": len(all_issues),
+                    "issues": all_issues,
+                    "warnings": sanity["warnings"],
                     "raw": raw,
                 }
             except Exception as e:
@@ -397,8 +400,80 @@ class OCATEngine:
                     "raw": str(e),
                 }
 
-        # Fallback: Python schema check against Sample.plist
-        return self._validate_python_fallback(target)
+        # Fallback: Python schema check against Sample.plist + Pre-Boot Sanity Auditor
+        res = self._validate_python_fallback(target)
+        sanity = self.audit_preboot_sanity(target)
+        if sanity["errors"]:
+            res["issues"] = list(res.get("issues") or []) + sanity["errors"]
+            res["issue_count"] = len(res["issues"])
+            res["ok"] = False
+        res["warnings"] = sanity["warnings"]
+        return res
+
+    def audit_preboot_sanity(self, plist_path: str) -> Dict[str, List[str]]:
+        """EFI Pre-Boot Sanity & Conflict Auditor (kext order, duplicate BundleID, conflicting drivers/kexts)."""
+        errors: List[str] = []
+        warnings: List[str] = []
+        try:
+            with open(plist_path, "rb") as f:
+                cfg = plistlib.load(f)
+        except Exception:
+            return {"errors": errors, "warnings": warnings}
+
+        oc_dir = Path(plist_path).parent
+        kexts_en = [k for k in (cfg.get("Kernel", {}).get("Add") or []) if isinstance(k, dict) and k.get("Enabled")]
+        names = [Path(str(k.get("BundlePath", ""))).name for k in kexts_en]
+        names_low = [n.lower() for n in names]
+
+        # 1. Lilu must be first
+        if "lilu.kext" in names_low and names_low[0] != "lilu.kext":
+            errors.append("[Pre-Boot Sanity] Lilu.kext harus berada di urutan #1 pada Kernel -> Add.")
+
+        # 2. VirtualSMC must precede SMC* plugins
+        if "virtualsmc.kext" in names_low:
+            vsmc_idx = names_low.index("virtualsmc.kext")
+            for idx, nm in enumerate(names_low):
+                if nm.startswith("smc") and nm.endswith(".kext") and idx < vsmc_idx:
+                    errors.append(f"[Pre-Boot Sanity] {names[idx]} dimuat sebelum VirtualSMC.kext.")
+
+        # 3. AppleALC must precede SimpleHDA
+        if "applealc.kext" in names_low and "simplehda.kext" in names_low:
+            if names_low.index("simplehda.kext") < names_low.index("applealc.kext"):
+                errors.append("[Pre-Boot Sanity] SimpleHDA.kext harus dimuat SETELAH AppleALC.kext.")
+
+        # 4. Duplicate CFBundleIdentifier on disk among enabled kexts (overlapping kernel ranges)
+        seen_bids: Dict[str, Tuple[str, str, str]] = {}
+        for k in kexts_en:
+            bp = str(k.get("BundlePath", ""))
+            pp = str(k.get("PlistPath", "Contents/Info.plist"))
+            info_p = oc_dir / "Kexts" / bp / pp
+            if info_p.is_file():
+                try:
+                    with info_p.open("rb") as pf:
+                        bid = str(plistlib.load(pf).get("CFBundleIdentifier") or "").strip()
+                    if bid:
+                        min_k = str(k.get("MinKernel") or "")
+                        max_k = str(k.get("MaxKernel") or "")
+                        if bid in seen_bids:
+                            prev_bp, prev_min, prev_max = seen_bids[bid]
+                            # Only flag if kernel ranges aren't cleanly separated
+                            if not ((prev_max and min_k and prev_max < min_k) or (max_k and prev_min and max_k < prev_min)):
+                                errors.append(f"[Pre-Boot Sanity] Duplikat CFBundleIdentifier '{bid}': {prev_bp} & {bp}.")
+                        else:
+                            seen_bids[bid] = (bp, min_k, max_k)
+                except Exception:
+                    pass
+
+        # 5. Conflicting GPU kexts (WEG vs NootRX / NootedRed without kernel separation)
+        if "whatevergreen.kext" in names_low and ("nootrx.kext" in names_low or "nootedred.kext" in names_low):
+            warnings.append("[Pre-Boot Sanity] WhateverGreen.kext aktif bersamaan dengan NootRX/NootedRed — pastikan MinKernel/MaxKernel tidak tumpang tindih.")
+
+        # 6. Duplicate HFS drivers
+        drv_en = [str(d.get("Path", "")).lower() for d in (cfg.get("UEFI", {}).get("Drivers") or []) if isinstance(d, dict) and d.get("Enabled")]
+        if "hfsplus.efi" in drv_en and "openhfsplus.efi" in drv_en:
+            errors.append("[Pre-Boot Sanity] HfsPlus.efi dan OpenHfsPlus.efi aktif bersamaan di UEFI -> Drivers (pilih salah satu).")
+
+        return {"errors": errors, "warnings": warnings}
 
     def _validate_python_fallback(self, plist_path: str) -> Dict[str, Any]:
         issues: List[str] = []

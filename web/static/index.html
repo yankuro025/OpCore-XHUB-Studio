@@ -71,6 +71,12 @@
         <button class="nav-item navlink nav-utility" data-tab="applealc" title="AppleALC Audio Studio">
           <span class="nav-badge">🔊</span><span class="nav-label">AppleALC Audio Studio</span>
         </button>
+        <button class="nav-item navlink nav-utility" data-tab="hidpi" title="HiDPI Display Studio">
+          <span class="nav-badge">🖥️</span><span class="nav-label">HiDPI Display Studio</span>
+        </button>
+        <button class="nav-item navlink nav-utility" data-tab="diagnostics" title="Post-Install & Diagnostics">
+          <span class="nav-badge">🩺</span><span class="nav-label">Post-Install &amp; Diagnostics</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer sidebar-logo-area">
@@ -1163,6 +1169,107 @@
             <h3>5. Alternative &amp; Companion Audio Kexts</h3>
             <div id="alc-alt-kexts-list" class="small"></div>
           </div>
+        </div>
+      </section>
+
+      <!-- UTILITY TAB: HiDPI Display Studio -->
+      <section class="tab-panel" id="tab-hidpi">
+        <header class="panel-header">
+          <div>
+            <h2>🖥️ HiDPI Display Studio</h2>
+            <p>Generate profil Retina/HiDPI &amp; ikon <strong>Pro Display XDR / Studio Display / iMac</strong> langsung dari EDID monitor aktif (<code>one-key-hidpi</code> native).</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btn-hidpi-scan">Scan Monitor Mac</button>
+            <button class="btn btn-primary" id="btn-hidpi-export">Export HiDPI Bundle</button>
+          </div>
+        </header>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. Monitor &amp; EDID Target</h3>
+            <div class="form-group">
+              <label for="select-hidpi-display">Monitor Terdeteksi (macOS)</label>
+              <select id="select-hidpi-display"><option value="">(Manual / Belum ada monitor)</option></select>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="input-hidpi-vid">DisplayVendorID (Hex)</label>
+                <input type="text" id="input-hidpi-vid" placeholder="e.g. 30ae" />
+              </div>
+              <div class="form-group">
+                <label for="input-hidpi-pid">DisplayProductID (Hex)</label>
+                <input type="text" id="input-hidpi-pid" placeholder="e.g. 67c5" />
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="input-hidpi-name">Nama Monitor di System Settings</label>
+              <input type="text" id="input-hidpi-name" placeholder="Pro Display XDR" />
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>2. Resolusi HiDPI &amp; Display Icon</h3>
+            <div class="form-group">
+              <label for="select-hidpi-preset">Preset Resolusi</label>
+              <select id="select-hidpi-preset"></select>
+            </div>
+            <div class="form-group">
+              <label for="input-hidpi-custom">Custom Resolusi (opsional, pisahkan koma)</label>
+              <input type="text" id="input-hidpi-custom" placeholder="2560x1440, 2048x1152, 1920x1080" />
+            </div>
+            <div class="form-group">
+              <label for="select-hidpi-icon">Ikon Monitor Apple</label>
+              <select id="select-hidpi-icon"></select>
+            </div>
+            <button class="btn btn-primary" id="btn-hidpi-generate">Generate Override Plist</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-toolbar">
+            <h3>Preview <code>DisplayProductID-xxxx</code> &amp; Skrip Install</h3>
+            <span id="hidpi-export-status" class="small muted">Klik Generate untuk preview plist.</span>
+          </div>
+          <pre id="hidpi-preview-box" class="code-box" style="max-height:280px;">Belum ada profil HiDPI di-generate.</pre>
+        </div>
+      </section>
+
+      <!-- UTILITY TAB: Post-Install & Diagnostics -->
+      <section class="tab-panel" id="tab-diagnostics">
+        <header class="panel-header">
+          <div>
+            <h2>🩺 Post-Install &amp; Diagnostics Studio</h2>
+            <p>Analisis Kernel Panic (<code>.panic</code>), cek Sleep/Wake (<code>pmset</code>), iServices &amp; DRM Health Check, serta Dual-Boot Time Sync.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-primary" id="btn-diag-refresh">Refresh Live Diagnostics</button>
+            <button class="btn btn-secondary" id="btn-diag-export-utc">Export Windows UTC .reg</button>
+          </div>
+        </header>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>1. iServices &amp; System Health Check</h3>
+            <div id="diag-iservices-box" class="small muted">Klik Refresh Live Diagnostics untuk mengecek.</div>
+          </div>
+          <div class="card">
+            <h3>2. Sleep / Wake &amp; <code>pmset</code> Analyzer</h3>
+            <div id="diag-sleep-box" class="small muted">Klik Refresh Live Diagnostics untuk mengecek.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>3. Kernel Panic &amp; OpenCore Log Analyzer</h3>
+          <div class="input-row" style="margin-bottom:8px;">
+            <select id="select-diag-panic-file"><option value="">-- Pilih file .panic dari /Library/Logs/DiagnosticReports --</option></select>
+            <button class="btn btn-secondary" id="btn-diag-analyze-file">Analyze Selected File</button>
+          </div>
+          <textarea id="input-diag-panic-text" rows="4" placeholder="Atau tempel (paste) teks Kernel Panic / OpenCore log di sini..." style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+          <div style="margin-top:8px;">
+            <button class="btn btn-primary" id="btn-diag-analyze-text">Analyze Pasted Log</button>
+          </div>
+          <div id="diag-panic-result" class="small muted" style="margin-top:10px;">Belum ada log panic dianalisis.</div>
         </div>
       </section>
 

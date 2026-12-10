@@ -2055,6 +2055,91 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
         self.assertFalse(sess.k.kexts[idx["RealtekCardReader"]].checked)
         self.assertFalse(sess.k.kexts[idx["RealtekCardReaderFriend"]].checked)
 
+    def test_hidpi_diagnostics_preboot_sanity_and_tahoe_guards(self):
+        import plistlib
+        from core import diagnostics_studio, hidpi_studio
+        from core.ocat_engine import OCATEngine
+        from core.unified_session import UnifiedSession
+
+        # 1. HiDPI Studio generation & export
+        payload = hidpi_studio.generate_hidpi_override(
+            vendor_id="30ae",
+            product_id="67c5",
+            preset_id="1440p",
+            icon_preset_id="pro_display_xdr",
+            display_name="Pro Display XDR",
+        )
+        self.assertEqual(payload["vendor_dir"], "DisplayVendorID-30ae")
+        self.assertEqual(payload["product_file"], "DisplayProductID-67c5")
+        parsed_plist = plistlib.loads(payload["plist_xml"].encode("utf-8"))
+        self.assertEqual(parsed_plist["DisplayProductName"], "Pro Display XDR")
+        self.assertIn("pro-display-xdr", parsed_plist.get("display-icon", "").lower() + "pro-display-xdr")
+        self.assertGreaterEqual(len(parsed_plist["scale-resolutions"]), 4)
+
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            exported = hidpi_studio.export_hidpi_bundle(out_dir, payload)
+            self.assertTrue(Path(exported["plist_path"]).is_file())
+            self.assertTrue(Path(exported["install_script"]).is_file())
+
+            # 2. Diagnostics Studio: Panic analyzer & Windows UTC .reg
+            panic_res = diagnostics_studio.analyze_panic_text(
+                "panic(cpu 0): OSKext::addKextsFromKextCollection com.apple.driver.AirPort.BrcmNIC"
+            )
+            self.assertTrue(any("Duplicate Kext" in f["title"] for f in panic_res["findings"]))
+            self.assertIn("com.apple.driver.AirPort.BrcmNIC", panic_res["suspect_kexts"])
+            reg_path = diagnostics_studio.export_windows_utc_reg(out_dir)
+            self.assertIn("RealTimeIsUniversal", Path(reg_path).read_text(encoding="utf-8"))
+
+            # 3. OCAT Pre-Boot Sanity Auditor
+            bad_cfg = out_dir / "config.plist"
+            with bad_cfg.open("wb") as f:
+                plistlib.dump(
+                    {
+                        "Kernel": {
+                            "Add": [
+                                {"BundlePath": "VirtualSMC.kext", "Enabled": True},
+                                {"BundlePath": "Lilu.kext", "Enabled": True},
+                            ]
+                        },
+                        "UEFI": {
+                            "Drivers": [
+                                {"Path": "HfsPlus.efi", "Enabled": True},
+                                {"Path": "OpenHfsPlus.efi", "Enabled": True},
+                            ]
+                        },
+                    },
+                    f,
+                )
+            ocat = OCATEngine(str(out_dir))
+            sanity = ocat.audit_preboot_sanity(str(bad_cfg))
+            self.assertTrue(any("Lilu.kext" in e for e in sanity["errors"]))
+            self.assertTrue(any("HfsPlus.efi" in e for e in sanity["errors"]))
+
+            # 4. Tahoe 26 Auto-Guard
+            sess = UnifiedSession(root_dir=out_dir)
+            sess.macos_version = "25.99.99"
+            cfg_data = {
+                "Kernel": {
+                    "Add": [
+                        {"BundlePath": "IntelBluetoothFirmware.kext", "Enabled": True},
+                        {"BundlePath": "AppleBCMWLANCompanion.kext", "Enabled": True},
+                    ],
+                    "Quirks": {"DisableIoMapper": True},
+                },
+                "NVRAM": {
+                    "Add": {
+                        "7C436110-AB2A-4BBB-A880-FE41995C9F82": {"boot-args": "-v keepsyms=1"}
+                    }
+                },
+            }
+            sess._apply_tahoe_config_guards(cfg_data)
+            self.assertIn(
+                "-ibtcompatbeta",
+                cfg_data["NVRAM"]["Add"]["7C436110-AB2A-4BBB-A880-FE41995C9F82"]["boot-args"],
+            )
+            self.assertFalse(cfg_data["Kernel"]["Quirks"]["DisableIoMapper"])
+
 
 if __name__ == "__main__":
     unittest.main()

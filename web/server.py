@@ -227,6 +227,18 @@ def make_handler(session: UnifiedSession):
                     alc_state = session.applealc.get_state()
                     alc_state["detected_audio_codecs"] = session.get_detected_audio_codecs()
                     self._send_json({"ok": True, "data": alc_state})
+                elif path == "/api/hidpi/state":
+                    self._send_json({"ok": True, "data": session.hidpi.get_state()})
+                elif path == "/api/diagnostics/state":
+                    from core import diagnostics_studio
+                    self._send_json({
+                        "ok": True,
+                        "data": {
+                            "panic_logs": diagnostics_studio.list_macos_panic_logs(),
+                            "sleep_wake": diagnostics_studio.analyze_sleep_wake(),
+                            "iservices": diagnostics_studio.check_iservices_and_drm(),
+                        },
+                    })
                 elif path == "/api/ui-style":
                     self._send_json(session.get_ui_style())
                 elif path == "/api/health":
@@ -588,6 +600,59 @@ def make_handler(session: UnifiedSession):
                     from core.applealc_studio import lookup_codec_layouts
                     res = lookup_codec_layouts(str(body.get("query") or ""))
                     self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/hidpi/scan":
+                    self._send_json({"ok": True, "data": session.hidpi.scan_displays()})
+
+                elif path == "/api/hidpi/generate":
+                    from core import hidpi_studio
+                    payload = hidpi_studio.generate_hidpi_override(
+                        vendor_id=body.get("vendor_id"),
+                        product_id=body.get("product_id"),
+                        preset_id=str(body.get("preset_id") or "1440p"),
+                        custom_resolutions=str(body.get("custom_resolutions") or ""),
+                        icon_preset_id=str(body.get("icon_preset_id") or "pro_display_xdr"),
+                        display_name=str(body.get("display_name") or ""),
+                    )
+                    session.hidpi.last_generated = payload
+                    self._send_json({"ok": True, "data": payload})
+
+                elif path == "/api/hidpi/export":
+                    from core import hidpi_studio
+                    payload = session.hidpi.last_generated
+                    if body.get("vendor_id") and body.get("product_id"):
+                        payload = hidpi_studio.generate_hidpi_override(
+                            vendor_id=body.get("vendor_id"),
+                            product_id=body.get("product_id"),
+                            preset_id=str(body.get("preset_id") or "1440p"),
+                            custom_resolutions=str(body.get("custom_resolutions") or ""),
+                            icon_preset_id=str(body.get("icon_preset_id") or "pro_display_xdr"),
+                            display_name=str(body.get("display_name") or ""),
+                        )
+                        session.hidpi.last_generated = payload
+                    if not payload:
+                        raise ValueError("Generate profil HiDPI terlebih dahulu sebelum export.")
+                    res = hidpi_studio.export_hidpi_bundle(session.hidpi.results_dir, payload)
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/diagnostics/analyze-panic":
+                    from core import diagnostics_studio
+                    p_path = str(body.get("path") or "").strip()
+                    raw_text = str(body.get("text") or "")
+                    label = "Pasted Log"
+                    if p_path:
+                        fp = Path(p_path)
+                        if not fp.is_file():
+                            raise ValueError(f"File log tidak ditemukan: {p_path}")
+                        raw_text = fp.read_text(encoding="utf-8", errors="ignore")
+                        label = fp.name
+                    res = diagnostics_studio.analyze_panic_text(raw_text, source_label=label)
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/diagnostics/export-utc-reg":
+                    from core import diagnostics_studio
+                    reg_path = diagnostics_studio.export_windows_utc_reg(session.result_dir)
+                    self._send_json({"ok": True, "data": {"reg_path": reg_path}})
 
                 elif path == "/api/applealc/slim/scan-source":
                     res = session.applealc.scan_applealc_source(str(body.get("source_dir") or ""))
