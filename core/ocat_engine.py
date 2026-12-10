@@ -510,9 +510,37 @@ class OCATEngine:
 
     CHRIS1111_THEMES_URL = "https://chris1111.github.io/My-Simple-OC-Themes/"
     CHRIS1111_THEMES_ZIP = "https://github.com/chris1111/My-Simple-OC-Themes/raw/master/OC%20Themes%20Install.zip"
+    CHRIS1111_PREVIEWS_API = "https://api.github.com/repos/chris1111/My-Simple-OC-Themes/contents/View%20Boot%200.7"
+    _themes_gallery_cache: Optional[List[Dict[str, str]]] = None
+
+    def _fetch_chris1111_gallery(self) -> List[Dict[str, str]]:
+        if self._themes_gallery_cache is not None:
+            return self._themes_gallery_cache
+        gallery: List[Dict[str, str]] = []
+        try:
+            req = urllib.request.Request(
+                self.CHRIS1111_PREVIEWS_API,
+                headers={"User-Agent": "OpCore-XHUB-Studio"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as r:
+                items = json.loads(r.read().decode("utf-8"))
+            for x in items if isinstance(items, list) else []:
+                nm = str(x.get("name") or "")
+                url = str(x.get("download_url") or "")
+                if nm.lower().endswith((".png", ".jpg", ".jpeg")) and url:
+                    stem = Path(nm).stem
+                    gallery.append({
+                        "name": stem,
+                        "variant": f"chris1111\\{stem}",
+                        "preview_url": url,
+                    })
+        except Exception:
+            pass
+        self._themes_gallery_cache = gallery
+        return gallery
 
     def list_oc_themes(self) -> Dict[str, Any]:
-        """List installed OpenCore PickerVariant themes in loaded EFI/OC/Resources/Image + chris1111 catalog."""
+        """List installed OpenCore PickerVariant themes in loaded EFI/OC/Resources/Image + chris1111 visual gallery."""
         installed: List[str] = []
         if self.config_path:
             img_dir = Path(self.config_path).parent / "Resources" / "Image"
@@ -523,14 +551,16 @@ class OCATEngine:
                     for theme_dir in sorted(vendor_dir.iterdir()):
                         if theme_dir.is_dir() and not theme_dir.name.startswith("."):
                             installed.append(f"{vendor_dir.name}\\{theme_dir.name}")
-        curated = [
-            "Acidanthera\\GoldenGate",
-            "Acidanthera\\Syrah",
-            "Acidanthera\\Chardonnay",
-            "chris1111\\Flavours-Wonderfull",
-            "chris1111\\Simple-Dark",
-            "chris1111\\Simple-Light",
-        ]
+        installed_low = {x.lower() for x in installed}
+        gallery = self._fetch_chris1111_gallery()
+        cards: List[Dict[str, Any]] = []
+        for g in gallery:
+            cards.append({
+                "name": g["name"],
+                "variant": g["variant"],
+                "preview_url": g["preview_url"],
+                "installed": g["variant"].lower() in installed_low,
+            })
         current_variant = ""
         if self.config_data:
             current_variant = str(self.config_data.get("Misc", {}).get("Boot", {}).get("PickerVariant") or "")
@@ -538,11 +568,12 @@ class OCATEngine:
             "gallery_url": self.CHRIS1111_THEMES_URL,
             "current_variant": current_variant,
             "installed": installed,
-            "curated": curated,
+            "cards": cards,
+            "config_loaded": bool(self.config_path),
         }
 
-    def apply_oc_theme(self, picker_variant: str, picker_attributes: int = 145) -> Dict[str, Any]:
-        """Set Misc->Boot PickerVariant, PickerMode=External, PickerAttributes=145, ShowPicker=True."""
+    def apply_oc_theme(self, picker_variant: str, picker_attributes: int = 145, auto_save: bool = True) -> Dict[str, Any]:
+        """Set Misc->Boot PickerVariant, PickerMode=External, PickerAttributes=145, ShowPicker=True (+ optional auto-save)."""
         if not self.config_data:
             raise ValueError("Load a config.plist first.")
         variant = (picker_variant or "").strip()
@@ -557,7 +588,11 @@ class OCATEngine:
             if isinstance(drv, dict) and str(drv.get("Path", "")).lower() == "opencanopy.efi":
                 drv["Enabled"] = True
         self.dirty = True
-        return {"picker_variant": variant, "picker_mode": "External", "picker_attributes": int(picker_attributes)}
+        saved = False
+        if auto_save and self.config_path:
+            self.save_config(self.config_data, target_path=self.config_path)
+            saved = True
+        return {"picker_variant": variant, "picker_mode": "External", "picker_attributes": int(picker_attributes), "saved": saved}
 
     def install_chris1111_theme_pack(self, zip_path: Optional[str] = None) -> Dict[str, Any]:
         """Download (or import local) chris1111/My-Simple-OC-Themes zip into EFI/OC/Resources/Image/."""

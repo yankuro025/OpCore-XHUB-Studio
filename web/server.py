@@ -679,6 +679,7 @@ def make_handler(session: UnifiedSession):
                     res = session.ocat.apply_oc_theme(
                         str(body.get("picker_variant") or ""),
                         picker_attributes=int(body.get("picker_attributes") or 145),
+                        auto_save=bool(body.get("auto_save", True)),
                     )
                     self._send_json({"ok": True, "data": res})
 

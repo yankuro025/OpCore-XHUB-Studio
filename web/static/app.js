@@ -3523,26 +3523,75 @@ document.getElementById("btn-ocat-daily-driver")?.addEventListener("click", asyn
   }
 });
 
-document.getElementById("btn-ocat-themes")?.addEventListener("click", async () => {
+let ocatThemesData = null;
+
+async function loadOcatThemes() {
+  const grid = document.getElementById("ocat-themes-grid");
+  if (grid) grid.innerHTML = '<p class="muted small">Memuat galeri preview tema dari chris1111/My-Simple-OC-Themes...</p>';
   try {
-    const tRes = await api("/api/ocat/themes");
-    const info = tRes.data || {};
-    const allChoices = [...new Set([...(info.installed || []), ...(info.curated || [])])];
-    const current = info.current_variant || allChoices[0] || "chris1111\\Flavours-Wonderfull";
-    const choice = window.prompt(
-      `OpenCore Themes (chris1111/My-Simple-OC-Themes)\nGaleri: ${info.gallery_url}\n\nTerpasang di EFI: ${(info.installed || []).join(", ") || "(belum ada)"}\n\nMasukkan PickerVariant (atau ketik "DOWNLOAD" untuk unduh paket chris1111 ke EFI/OC/Resources/Image):`,
-      current
-    );
-    if (!choice) return;
-    if (choice.trim().toUpperCase() === "DOWNLOAD") {
-      showToast("Mengunduh paket tema chris1111/My-Simple-OC-Themes...");
-      const ins = await api("/api/ocat/themes/install", "POST", {});
-      showToast(`Extracted ${ins.data.extracted_files} file tema! Terpasang: ${(ins.data.installed || []).join(", ") || "Cek Resources/Image"}`);
-      return;
-    }
-    const appRes = await api("/api/ocat/themes/apply", "POST", { picker_variant: choice.trim(), picker_attributes: 145 });
-    await loadOcatState();
-    showToast(`Tema OpenCore diatur ke "${appRes.data.picker_variant}" (PickerMode=External, Attributes=145). Klik Save!`);
+    const res = await api("/api/ocat/themes");
+    ocatThemesData = res.data || {};
+    const badge = document.getElementById("ocat-theme-active-badge");
+    if (badge) badge.textContent = `Active: ${ocatThemesData.current_variant || "Default"}`;
+    renderOcatThemesGrid();
+  } catch (e) {
+    if (grid) grid.innerHTML = `<p class="muted small">Gagal memuat tema: ${escapeHtml(e.message)}</p>`;
+  }
+}
+
+function renderOcatThemesGrid() {
+  const grid = document.getElementById("ocat-themes-grid");
+  if (!grid || !ocatThemesData) return;
+  const q = (document.getElementById("input-ocat-theme-search")?.value || "").trim().toLowerCase();
+  const onlyInstalled = Boolean(document.getElementById("chk-ocat-theme-installed-only")?.checked);
+  const cards = (ocatThemesData.cards || []).filter((c) => {
+    if (onlyInstalled && !c.installed) return false;
+    if (q && !c.name.toLowerCase().includes(q) && !c.variant.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if (!cards.length) {
+    grid.innerHTML = '<p class="muted small">Tidak ada tema yang cocok. Klik "Download Theme Pack ke EFI" terlebih dahulu jika ingin melihat yang terpasang.</p>';
+    return;
+  }
+  grid.innerHTML = cards
+    .slice(0, 60)
+    .map(
+      (c) => `<div class="card" style="padding:10px;margin:0;display:flex;flex-direction:column;gap:6px;">
+        <img src="${escapeHtml(c.preview_url)}" alt="${escapeHtml(c.name)}" loading="lazy" style="width:100%;height:128px;object-fit:cover;border-radius:6px;background:#111;" />
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+          <strong class="small" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.name)}</strong>
+          <span class="badge ${c.installed ? "badge-success" : "badge-info"}" style="font-size:10px;">${c.installed ? "Installed" : "Online"}</span>
+        </div>
+        <button class="btn btn-sm btn-primary btn-ocat-apply-theme" data-variant="${escapeHtml(c.variant)}">Pasang &amp; Save</button>
+      </div>`
+    )
+    .join("");
+
+  grid.querySelectorAll(".btn-ocat-apply-theme").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const variant = btn.getAttribute("data-variant");
+      try {
+        const res = await api("/api/ocat/themes/apply", "POST", { picker_variant: variant, picker_attributes: 145, auto_save: true });
+        await loadOcatState();
+        await loadOcatThemes();
+        showToast(`Tema "${res.data.picker_variant}" terpasang & tersimpan ke config.plist!`);
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+  });
+}
+
+document.getElementById("btn-ocat-themes")?.addEventListener("click", () => loadOcatThemes());
+document.getElementById("btn-ocat-theme-refresh")?.addEventListener("click", () => loadOcatThemes());
+document.getElementById("input-ocat-theme-search")?.addEventListener("input", () => renderOcatThemesGrid());
+document.getElementById("chk-ocat-theme-installed-only")?.addEventListener("change", () => renderOcatThemesGrid());
+document.getElementById("btn-ocat-theme-download")?.addEventListener("click", async () => {
+  try {
+    showToast("Mengunduh paket tema chris1111/My-Simple-OC-Themes ke EFI/OC/Resources/Image...");
+    const ins = await api("/api/ocat/themes/install", "POST", {});
+    await loadOcatThemes();
+    showToast(`Selesai! ${ins.data.extracted_files} file tema diekstrak ke EFI/OC/Resources/Image.`);
   } catch (e) {
     showToast(e.message, true);
   }

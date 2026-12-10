@@ -746,7 +746,7 @@
             <button class="ocat-tool-btn" id="btn-ocat-daily-driver" title="Clean Boot / Daily-Driver: hapus -v & debug=0x100, Debug Target=0, aktifkan GUI OpenCanopy">
               <span class="ocat-ico">✨</span><span>Clean Boot</span>
             </button>
-            <button class="ocat-tool-btn" id="btn-ocat-themes" title="OpenCore Themes (chris1111/My-Simple-OC-Themes)">
+            <button class="ocat-tool-btn ocat-mode-btn" data-ocat-view="themes" id="btn-ocat-themes" title="OpenCore Themes Gallery (chris1111/My-Simple-OC-Themes)">
               <span class="ocat-ico">🎨</span><span>OC Themes</span>
             </button>
             <div class="ocat-ribbon-sep"></div>
@@ -891,6 +891,30 @@
             </div>
             <div id="ocat-diff-summary" class="muted small" style="margin-bottom:8px;">Compare your active config.plist against OpenCore Sample.plist or a backup plist.</div>
             <pre id="ocat-diff-output" class="code-box ocat-diff-box">No diff run yet.</pre>
+          </div>
+        </div>
+
+        <!-- VIEW 4B: OpenCore Themes Visual Gallery (chris1111/My-Simple-OC-Themes) -->
+        <div class="ocat-view" id="ocat-view-themes">
+          <div class="card">
+            <div class="card-toolbar">
+              <div>
+                <h3>🎨 OpenCore Themes Studio (<code>chris1111/My-Simple-OC-Themes</code>)</h3>
+                <p class="small muted">Preview langsung, unduh paket tema ke <code>EFI/OC/Resources/Image/</code>, dan pasang 1-klik ke <code>config.plist</code>.</p>
+              </div>
+              <div class="xhub-controls">
+                <span class="badge badge-info" id="ocat-theme-active-badge">Active: —</span>
+                <button class="btn btn-primary" id="btn-ocat-theme-download">⬇️ Download Theme Pack ke EFI</button>
+                <button class="btn btn-secondary" id="btn-ocat-theme-refresh">Refresh</button>
+              </div>
+            </div>
+            <div class="input-row" style="margin:10px 0;">
+              <input type="text" id="input-ocat-theme-search" placeholder="Cari tema (e.g. AMD-Ryzen, 5KMac, Flavours, Black, Sonoma)..." />
+              <label class="checkbox-label small"><input type="checkbox" id="chk-ocat-theme-installed-only" /> Hanya yang terpasang di EFI</label>
+            </div>
+            <div id="ocat-themes-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;max-height:560px;overflow-y:auto;padding:4px;">
+              <p class="muted small">Klik OC Themes untuk memuat galeri preview...</p>
+            </div>
           </div>
         </div>
 
