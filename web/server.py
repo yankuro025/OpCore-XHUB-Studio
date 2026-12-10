@@ -237,6 +237,7 @@ def make_handler(session: UnifiedSession):
                             "panic_logs": diagnostics_studio.list_macos_panic_logs(),
                             "sleep_wake": diagnostics_studio.analyze_sleep_wake(),
                             "iservices": diagnostics_studio.check_iservices_and_drm(),
+                            "igpu_presets": diagnostics_studio.IGPU_FRAMEBUFFER_PRESETS,
                         },
                     })
                 elif path == "/api/ui-style":
@@ -657,6 +658,19 @@ def make_handler(session: UnifiedSession):
                 elif path == "/api/diagnostics/export-ptswak":
                     from core import diagnostics_studio
                     res = diagnostics_studio.export_ssdt_ptswak(session.result_dir)
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/diagnostics/igpu-framebuffer":
+                    from core import diagnostics_studio
+                    preset_id = str(body.get("preset_id") or "kbl_laptop")
+                    if body.get("export"):
+                        res = diagnostics_studio.export_igpu_framebuffer_patch(session.result_dir, preset_id)
+                    else:
+                        res = diagnostics_studio.generate_igpu_framebuffer_patch(preset_id)
+                    self._send_json({"ok": True, "data": res})
+
+                elif path == "/api/ocat/daily-driver":
+                    res = session.ocat.apply_daily_driver_mode()
                     self._send_json({"ok": True, "data": res})
 
                 elif path == "/api/applealc/slim/scan-source":

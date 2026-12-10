@@ -475,6 +475,37 @@ class OCATEngine:
 
         return {"errors": errors, "warnings": warnings}
 
+    def apply_daily_driver_mode(self) -> Dict[str, Any]:
+        """One-click Clean Boot / Daily-Driver polish: remove -v/debug=0x100, Debug Target=0, enable OpenCanopy GUI."""
+        if not self.config_data:
+            raise ValueError("Load a config.plist first.")
+        changes: List[str] = []
+
+        nv = self.config_data.setdefault("NVRAM", {}).setdefault("Add", {}).setdefault(
+            "7C436110-AB2A-4BBB-A880-FE41995C9F82", {}
+        )
+        ba = str(nv.get("boot-args") or "")
+        tokens = [t for t in ba.split() if t.lower() not in ("-v", "debug=0x100")]
+        new_ba = " ".join(tokens)
+        if new_ba != ba.strip():
+            nv["boot-args"] = new_ba
+            changes.append("Removed -v / debug=0x100 from boot-args")
+
+        dbg = self.config_data.setdefault("Misc", {}).setdefault("Debug", {})
+        if dbg.get("Target") != 0:
+            dbg["Target"] = 0
+            changes.append("Set Misc -> Debug -> Target = 0")
+
+        boot = self.config_data.setdefault("Misc", {}).setdefault("Boot", {})
+        drv_en = [str(d.get("Path", "")).lower() for d in (self.config_data.get("UEFI", {}).get("Drivers") or []) if isinstance(d, dict) and d.get("Enabled")]
+        if "opencanopy.efi" in drv_en and boot.get("PickerMode") != "External":
+            boot["PickerMode"] = "External"
+            boot["ShowPicker"] = True
+            changes.append("Enabled OpenCanopy GUI (PickerMode=External)")
+
+        self.dirty = True
+        return {"changes": changes, "boot_args": new_ba}
+
     def _validate_python_fallback(self, plist_path: str) -> Dict[str, Any]:
         issues: List[str] = []
         try:

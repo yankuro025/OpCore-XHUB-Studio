@@ -3414,6 +3414,12 @@ async function loadDiagnosticsState() {
         .concat(logs.map((l) => `<option value="${escapeHtml(l.path)}">${escapeHtml(l.name)} (${l.size} bytes)</option>`))
         .join("");
     }
+    const iSel = document.getElementById("select-diag-igpu-preset");
+    if (iSel && !iSel.options.length && (d.igpu_presets || []).length) {
+      iSel.innerHTML = d.igpu_presets
+        .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`)
+        .join("");
+    }
   } catch (e) {
     // Non-fatal
   }
@@ -3480,6 +3486,38 @@ document.getElementById("btn-diag-export-ptswak")?.addEventListener("click", asy
   try {
     const res = await api("/api/diagnostics/export-ptswak", "POST", {});
     showToast(`Exported SSDT-PTSWAK -> ${res.data.dsl_path} (+ ${res.data.renames_plist})`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-diag-igpu-preview")?.addEventListener("click", async () => {
+  try {
+    const preset_id = document.getElementById("select-diag-igpu-preset").value;
+    const res = await api("/api/diagnostics/igpu-framebuffer", "POST", { preset_id, export: false });
+    document.getElementById("diag-igpu-notes").textContent = res.data.preset?.notes || "";
+    document.getElementById("diag-igpu-preview").textContent = res.data.plist_xml || "";
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-diag-igpu-export")?.addEventListener("click", async () => {
+  try {
+    const preset_id = document.getElementById("select-diag-igpu-preset").value;
+    const res = await api("/api/diagnostics/igpu-framebuffer", "POST", { preset_id, export: true });
+    showToast(`Exported Intel iGPU Framebuffer -> ${res.data.plist_path}`);
+  } catch (e) {
+    showToast(e.message, true);
+  }
+});
+
+document.getElementById("btn-ocat-daily-driver")?.addEventListener("click", async () => {
+  try {
+    const res = await api("/api/ocat/daily-driver", "POST", {});
+    await loadOcatState();
+    const ch = (res.data.changes || []).length ? res.data.changes.join(" • ") : "Sudah dalam mode Clean Boot!";
+    showToast(`Clean Boot: ${ch} (Klik Save!)`);
   } catch (e) {
     showToast(e.message, true);
   }

@@ -368,3 +368,91 @@ def export_ssdt_ptswak(results_dir: Path) -> Dict[str, str]:
     with plist_path.open("wb") as f:
         plistlib.dump({"ACPI": {"Patch": data["renames"]}}, f, sort_keys=False)
     return {"dsl_path": str(dsl_path), "renames_plist": str(plist_path)}
+
+
+IGPU_FRAMEBUFFER_PRESETS: List[Dict[str, Any]] = [
+    {
+        "id": "skl_laptop",
+        "label": "Intel Gen 6 Skylake — Laptop (HD 520/530)",
+        "ig_platform_id": "00001619",
+        "device_id": "16190000",
+        "stolenmem": "00003001",
+        "fbmem": "00009000",
+        "notes": "Standard Skylake mobile framebuffer (19 MB stolenmem, 9 MB fbmem). Untuk macOS Ventura+, spoof ke Kaby Lake (00001659 / 16590000).",
+    },
+    {
+        "id": "kbl_laptop",
+        "label": "Intel Gen 7 Kaby Lake — Laptop (HD 620/630 / UHD 620)",
+        "ig_platform_id": "00001659",
+        "device_id": "16590000",
+        "stolenmem": "00003001",
+        "fbmem": "00009000",
+        "notes": "Cocok untuk ThinkPad / HP / Dell Intel Gen 7 & Gen 8 Kaby Lake-R (i5-8250U / UHD 620).",
+    },
+    {
+        "id": "cfl_laptop",
+        "label": "Intel Gen 8/9 Coffee Lake — Laptop (UHD 630 Mobile)",
+        "ig_platform_id": "0900A53E",
+        "device_id": "",
+        "stolenmem": "00003001",
+        "fbmem": "00009000",
+        "notes": "Standard Coffee Lake-H mobile framebuffer (0x3EA50009).",
+    },
+    {
+        "id": "cfl_desktop_display",
+        "label": "Intel Gen 8/9 Coffee Lake — Desktop Display (UHD 630)",
+        "ig_platform_id": "07009B3E",
+        "device_id": "",
+        "stolenmem": "00003001",
+        "fbmem": "00009000",
+        "notes": "Desktop iGPU driving monitor langsung (0x3E9B0007).",
+    },
+    {
+        "id": "cfl_desktop_headless",
+        "label": "Intel Gen 8/9/10 — Desktop Headless Compute (dengan dGPU AMD)",
+        "ig_platform_id": "0300913E",
+        "device_id": "",
+        "stolenmem": "",
+        "fbmem": "",
+        "notes": "Headless compute / QuickSync (0x3E910003) saat monitor terhubung ke dGPU AMD.",
+    },
+    {
+        "id": "cml_laptop",
+        "label": "Intel Gen 10 Comet Lake — Laptop (UHD 620/630)",
+        "ig_platform_id": "00009B3E",
+        "device_id": "9B3E0000",
+        "stolenmem": "00003001",
+        "fbmem": "00009000",
+        "notes": "Comet Lake mobile (0x3E9B0000) dengan spoof device-id Coffee Lake.",
+    },
+]
+
+
+def generate_igpu_framebuffer_patch(preset_id: str = "kbl_laptop") -> Dict[str, Any]:
+    preset = next((p for p in IGPU_FRAMEBUFFER_PRESETS if p["id"] == preset_id), IGPU_FRAMEBUFFER_PRESETS[0])
+    props: Dict[str, Any] = {
+        "AAPL,ig-platform-id": bytes.fromhex(preset["ig_platform_id"]),
+    }
+    if preset.get("device_id"):
+        props["device-id"] = bytes.fromhex(preset["device_id"])
+    if preset.get("stolenmem"):
+        props["framebuffer-patch-enable"] = bytes.fromhex("01000000")
+        props["framebuffer-stolenmem"] = bytes.fromhex(preset["stolenmem"])
+    if preset.get("fbmem"):
+        props["framebuffer-fbmem"] = bytes.fromhex(preset["fbmem"])
+
+    plist_obj = {"DeviceProperties": {"Add": {"PciRoot(0x0)/Pci(0x2,0x0)": props}}}
+    plist_xml = plistlib.dumps(plist_obj, fmt=plistlib.FMT_XML, sort_keys=False).decode("utf-8")
+    return {
+        "preset": preset,
+        "plist_xml": plist_xml,
+    }
+
+
+def export_igpu_framebuffer_patch(results_dir: Path, preset_id: str = "kbl_laptop") -> Dict[str, str]:
+    out_dir = Path(results_dir) / "Diagnostics"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    res = generate_igpu_framebuffer_patch(preset_id)
+    out_path = out_dir / f"iGPU_Framebuffer_{res['preset']['id']}.plist"
+    out_path.write_text(res["plist_xml"], encoding="utf-8")
+    return {"plist_path": str(out_path), "preset_label": res["preset"]["label"]}

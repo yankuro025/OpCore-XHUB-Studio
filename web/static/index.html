@@ -743,6 +743,9 @@
             <button class="ocat-tool-btn" id="btn-ocat-migrate" title="Sync schema with OpenCore Sample.plist">
               <span class="ocat-ico">⬆️</span><span>Sync Schema</span>
             </button>
+            <button class="ocat-tool-btn" id="btn-ocat-daily-driver" title="Clean Boot / Daily-Driver: hapus -v & debug=0x100, Debug Target=0, aktifkan GUI OpenCanopy">
+              <span class="ocat-ico">✨</span><span>Clean Boot</span>
+            </button>
             <div class="ocat-ribbon-sep"></div>
             <button class="ocat-tool-btn ocat-mode-btn active" data-ocat-view="editor" title="OpenCore 8-Section Config Editor">
               <span class="ocat-ico">📝</span><span>Config</span>
@@ -1276,6 +1279,18 @@
             <button class="btn btn-primary" id="btn-diag-analyze-text">Analyze Pasted Log</button>
           </div>
           <div id="diag-panic-result" class="small muted" style="margin-top:10px;">Belum ada log panic dianalisis.</div>
+        </div>
+
+        <div class="card">
+          <h3>4. Intel iGPU Framebuffer Helper (Khusus Intel Gen 6–10 Skylake–Comet Lake)</h3>
+          <p class="small muted">Untuk pengguna laptop/desktop Intel Gen 6–10 yang membutuhkan patch <code>AAPL,ig-platform-id</code>, <code>framebuffer-stolenmem</code>, dan <code>device-id</code> ala Hackintool (tidak diperlukan untuk Intel Gen 11–14 / dGPU AMD).</p>
+          <div class="input-row" style="margin-bottom:8px;">
+            <select id="select-diag-igpu-preset"></select>
+            <button class="btn btn-secondary" id="btn-diag-igpu-preview">Preview Plist</button>
+            <button class="btn btn-primary" id="btn-diag-igpu-export">Export .plist</button>
+          </div>
+          <div id="diag-igpu-notes" class="small muted" style="margin-bottom:6px;"></div>
+          <pre id="diag-igpu-preview" class="code-box" style="max-height:200px;">Pilih generasi Intel iGPU lalu klik Preview Plist.</pre>
         </div>
       </section>
 
