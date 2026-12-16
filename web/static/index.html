@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#1f62b8" />
   <title>OpCore XHUB Studio — Unified Hackintosh EFI &amp; ACPI USB Mapper</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -32,52 +33,93 @@
     </header>
 
     <div class="workspace-frame layout">
-    <!-- Collapsible Floating Sidebar -->
+    <!-- Collapsible Sidebar (Floating / Mediline / V11 / Classic) -->
     <aside class="sidebar" aria-label="Main Navigation">
+      <div class="sb-v11-head">
+        <div class="sb-v11-orb" aria-hidden="true">OX</div>
+        <div class="sb-v11-brand">
+          <strong>OpCore XHUB</strong>
+          <small>Unified EFI Studio</small>
+        </div>
+        <button type="button" class="sb-v11-collapse" id="sb-v11-collapse-btn" title="Ciutkan / Perluas Sidebar" aria-label="Toggle Sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+        </button>
+      </div>
+      <div class="sb-v11-search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <input type="text" id="sb-v11-search-input" placeholder="Cari menu studio..." aria-label="Cari menu studio" autocomplete="off" />
+        <kbd>Ctrl K</kbd>
+      </div>
       <nav class="nav-list">
-        <div class="nav-group">Workflow EFI</div>
-        <button class="nav-item navlink active" data-tab="hardware" aria-current="page" title="Hardware &amp; macOS">
-          <span class="nav-badge">1</span><span class="nav-label">Hardware &amp; macOS</span>
-        </button>
-        <button class="nav-item navlink" data-tab="acpi" title="ACPI Patches">
-          <span class="nav-badge">2</span><span class="nav-label">ACPI Patches</span>
-        </button>
-        <button class="nav-item navlink" data-tab="kexts" title="Kexts">
-          <span class="nav-badge">3</span><span class="nav-label">Kexts</span>
-        </button>
-        <button class="nav-item navlink" data-tab="xhub" title="XHUB USB Mapper">
-          <span class="nav-badge">4</span><span class="nav-label">XHUB USB Mapper</span>
-        </button>
-        <button class="nav-item navlink" data-tab="pcicosm" title="PCI Cosmetic SSDT">
-          <span class="nav-badge">5</span><span class="nav-label">PCI Cosmetic SSDT</span>
-        </button>
-        <button class="nav-item navlink nav-primary" data-tab="build" title="Build Unified EFI">
-          <span class="nav-badge">6</span><span class="nav-label">Build Unified EFI</span>
-        </button>
+        <div role="group" aria-label="Workflow EFI">
+          <div class="nav-group">Workflow EFI</div>
+          <button class="nav-item navlink active" data-tab="hardware" aria-current="page" title="Hardware &amp; macOS">
+            <span class="nav-badge">1</span><span class="nav-label">Hardware &amp; macOS</span>
+          </button>
+          <button class="nav-item navlink" data-tab="acpi" title="ACPI Patches">
+            <span class="nav-badge">2</span><span class="nav-label">ACPI Patches</span>
+          </button>
+          <button class="nav-item navlink" data-tab="kexts" title="Kexts">
+            <span class="nav-badge">3</span><span class="nav-label">Kexts</span>
+          </button>
+          <button class="nav-item navlink" data-tab="xhub" title="XHUB USB Mapper">
+            <span class="nav-badge">4</span><span class="nav-label">XHUB USB Mapper</span>
+          </button>
+          <button class="nav-item navlink" data-tab="pcicosm" title="PCI Cosmetic SSDT">
+            <span class="nav-badge">5</span><span class="nav-label">PCI Cosmetic SSDT</span>
+          </button>
+          <button class="nav-item navlink nav-primary" data-tab="build" title="Build Unified EFI">
+            <span class="nav-badge">6</span><span class="nav-label">Build Unified EFI</span>
+          </button>
+        </div>
 
-        <div class="nav-group">Utility Tools</div>
-        <button class="nav-item navlink nav-utility" data-tab="brightness" title="Fn Brightness SSDT">
-          <span class="nav-badge">☀</span><span class="nav-label">Fn Brightness SSDT</span>
-        </button>
-        <button class="nav-item navlink nav-utility" data-tab="macrecovery" title="macOS Downloader &amp; USB">
-          <span class="nav-badge">🍎</span><span class="nav-label">macOS Downloader &amp; USB</span>
-        </button>
-        <button class="nav-item navlink nav-utility" data-tab="ocat" title="OCAT Config Studio">
-          <span class="nav-badge">🛠</span><span class="nav-label">OCAT Config Studio</span>
-        </button>
-        <button class="nav-item navlink nav-utility" data-tab="merger" title="Single-SSDT Merger">
-          <span class="nav-badge">⚙</span><span class="nav-label">Single-SSDT Merger</span>
-        </button>
-        <button class="nav-item navlink nav-utility" data-tab="applealc" title="AppleALC Audio Studio">
-          <span class="nav-badge">🔊</span><span class="nav-label">AppleALC Audio Studio</span>
-        </button>
-        <button class="nav-item navlink nav-utility" data-tab="hidpi" title="HiDPI Display Studio">
-          <span class="nav-badge">🖥️</span><span class="nav-label">HiDPI Display Studio</span>
-        </button>
-        <button class="nav-item navlink nav-utility" data-tab="diagnostics" title="Post-Install & Diagnostics">
-          <span class="nav-badge">🩺</span><span class="nav-label">Post-Install &amp; Diagnostics</span>
-        </button>
+        <div role="group" aria-label="Utility Tools">
+          <div class="nav-group">Utility Tools</div>
+          <button class="nav-item navlink nav-utility" data-tab="brightness" title="Fn Brightness SSDT">
+            <span class="nav-badge">☀</span><span class="nav-label">Fn Brightness SSDT</span>
+          </button>
+          <button class="nav-item navlink nav-utility" data-tab="macrecovery" title="macOS Downloader &amp; USB">
+            <span class="nav-badge">🍎</span><span class="nav-label">macOS Downloader &amp; USB</span>
+          </button>
+          <button class="nav-item navlink nav-utility" data-tab="ocat" title="OCAT Config Studio">
+            <span class="nav-badge">🛠</span><span class="nav-label">OCAT Config Studio</span>
+          </button>
+          <button class="nav-item navlink nav-utility" data-tab="merger" title="Single-SSDT Merger">
+            <span class="nav-badge">⚙</span><span class="nav-label">Single-SSDT Merger</span>
+          </button>
+          <button class="nav-item navlink nav-utility" data-tab="applealc" title="AppleALC Audio Studio">
+            <span class="nav-badge">🔊</span><span class="nav-label">AppleALC Audio Studio</span>
+          </button>
+          <button class="nav-item navlink nav-utility" data-tab="hidpi" title="HiDPI Display Studio">
+            <span class="nav-badge">🖥️</span><span class="nav-label">HiDPI Display Studio</span>
+          </button>
+          <button class="nav-item navlink nav-utility" data-tab="diagnostics" title="Post-Install & Diagnostics">
+            <span class="nav-badge">🩺</span><span class="nav-label">Post-Install &amp; Diagnostics</span>
+          </button>
+        </div>
       </nav>
+
+      <div class="sb-v11-promo">
+        <div class="sb-v11-ring" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5"></circle><circle cx="17.5" cy="10.5" r=".5"></circle><circle cx="8.5" cy="7.5" r=".5"></circle><circle cx="6.5" cy="12.5" r=".5"></circle><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path></svg>
+        </div>
+        <div class="sb-v11-promo-txt">
+          <strong>UI Style 12+1</strong>
+          <small>V11 • Notch • Glass</small>
+        </div>
+        <button type="button" class="sb-v11-gold" id="sb-v11-style-btn">Style</button>
+      </div>
+
+      <div class="sb-v11-foot">
+        <button type="button" class="sb-v11-avatar" id="sb-v11-avatar" title="Buka UI Style Manager">OX<span class="sb-v11-dot"></span></button>
+        <div class="sb-v11-user">
+          <strong>XHUB Studio</strong>
+          <small id="sb-v11-style-name">Burgundy V11</small>
+        </div>
+        <button type="button" class="sb-v11-more" id="sb-v11-more" title="Pengaturan Style" aria-label="Pengaturan Style">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>
+        </button>
+      </div>
 
       <div class="sidebar-footer sidebar-logo-area">
         <div class="status-pill" id="pill-uistyle">Style: Klasik</div>
@@ -1338,14 +1380,31 @@
       </div>
     </main>
     </div>
+
+    <!-- Mobile Bottom Navigation (< 900px, dynamic capacity + 6+1 presets) -->
+    <nav class="bottom-nav" id="mobile-bottom-nav" aria-label="Mobile Navigation"></nav>
   </div>
+
+  <!-- Mobile Overflow Tabs Dialog -->
+  <dialog id="dlg-mobnav-more" class="dlg dlg-mobnav-more" aria-labelledby="mobnav-more-title">
+    <div class="dlg-head">
+      <div>
+        <h3 id="mobnav-more-title">Menu Studio Lainnya</h3>
+        <small class="muted">Pilih halaman atau atur pintasan melalui Style Manager</small>
+      </div>
+      <button type="button" class="btn btn-sm" id="mobnav-more-close" aria-label="Tutup">✕ Tutup</button>
+    </div>
+    <div class="dlg-body">
+      <div class="mobnav-more-grid" id="mobnav-more-grid"></div>
+    </div>
+  </dialog>
 
   <!-- UI Style Manager Modal (Zero-CDN, CSP-safe) -->
   <dialog id="dlg-style-manager" class="dlg" aria-labelledby="sm-dlg-title">
-      <div class="dlg-head">
+    <div class="dlg-head">
       <div>
         <h3 id="sm-dlg-title">🎨 UI Style Manager</h3>
-        <small class="muted">10+1 Tema Visual, 3 Chrome Dinamis (Floating / Mediline / Klasik), Light/Dark, Palet &amp; Preset</small>
+        <small class="muted">12+1 Tema Visual, 4 Chrome (Floating / Mediline / V11 / Klasik), 6+1 Mobile Nav, Scrollbar, Tipografi &amp; Motion</small>
       </div>
       <button type="button" class="btn btn-sm" id="sm-btn-close" aria-label="Tutup">✕ Tutup</button>
     </div>
@@ -1374,18 +1433,129 @@
             <button type="button" data-mode-opt="dark" aria-pressed="true">🌙 Gelap</button>
             <button type="button" data-mode-opt="system" aria-pressed="false">💻 Sistem</button>
           </div>
+          <strong class="sm-subhead">Bilah &amp; Scrollbar Sidebar</strong>
+          <div class="sm-row">
+            <div class="segmented" id="sm-seg-bars" role="group" aria-label="Warna Bilah">
+              <button type="button" data-bar-style="plain" aria-pressed="true">Polos</button>
+              <button type="button" data-bar-style="color" aria-pressed="false">Berwarna</button>
+            </div>
+            <div class="segmented" id="sm-seg-scrollbar" role="group" aria-label="Posisi Scrollbar Sidebar">
+              <button type="button" data-scrollbar-opt="hidden" aria-pressed="true">Sembunyi</button>
+              <button type="button" data-scrollbar-opt="left" aria-pressed="false">Kiri</button>
+              <button type="button" data-scrollbar-opt="right" aria-pressed="false">Kanan</button>
+            </div>
+          </div>
         </div>
         <div class="sm-box">
-          <strong>Chrome &amp; Bilah</strong>
-          <div class="sm-row">
-            <div class="segmented" id="sm-seg-chrome" role="group" aria-label="Layout Chrome">
-              <button type="button" data-chrome-opt="floating" aria-pressed="true">Floating Glass</button>
-              <button type="button" data-chrome-opt="mediline" aria-pressed="false">Mediline</button>
-              <button type="button" data-chrome-opt="classic" aria-pressed="false">Klasik</button>
+          <strong>Tata Letak Chrome (4 Layout)</strong>
+          <div class="segmented segmented-wrap" id="sm-seg-chrome" role="group" aria-label="Layout Chrome">
+            <button type="button" data-chrome-opt="floating" aria-pressed="true">Floating Glass</button>
+            <button type="button" data-chrome-opt="mediline" aria-pressed="false">Mediline</button>
+            <button type="button" data-chrome-opt="v11" aria-pressed="false">Sidebar V11</button>
+            <button type="button" data-chrome-opt="classic" aria-pressed="false">Klasik</button>
+          </div>
+          <strong class="sm-subhead">Efek Latar Sidebar</strong>
+          <div class="segmented segmented-wrap" id="sm-seg-sbfx" role="group" aria-label="Efek Latar Sidebar">
+            <button type="button" data-sbfx-opt="" aria-pressed="true">Polos</button>
+            <button type="button" data-sbfx-opt="wave" aria-pressed="false">Wave</button>
+            <button type="button" data-sbfx-opt="wave-move" aria-pressed="false">Wave Gerak</button>
+            <button type="button" data-sbfx-opt="gradient" aria-pressed="false">Gradient</button>
+            <button type="button" data-sbfx-opt="dots" aria-pressed="false">Dots</button>
+            <button type="button" data-sbfx-opt="diagonal" aria-pressed="false">Diagonal</button>
+            <button type="button" data-sbfx-opt="arc" aria-pressed="false">Arc</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Gaya Tema Visual (12 + 1)</strong>
+          <span class="small muted">Memilih tema mengatur aksen, mode &amp; chrome idealnya (tetap bisa diubah afterward)</span>
+        </div>
+        <div class="uistyle-grid" id="sm-uistyle-grid"></div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Navigasi Bawah Mobile (&lt; 900px) (6 + 1)</strong>
+          <span class="small muted">Pilih preset dok mobile, atur kelengkungan sudut, &amp; urutkan pintasan utama</span>
+        </div>
+        <div class="mobnav-grid" id="sm-mobnav-grid"></div>
+        <div class="mobnav-radius-box">
+          <div class="mobnav-radius-head">
+            <strong>Radius Sudut Dok Mobile</strong>
+            <div class="mobnav-radius-quick" id="sm-mobnav-radius-quick">
+              <button type="button" class="btn btn-sm" data-mobnav-rad="0" aria-pressed="false">0px</button>
+              <button type="button" class="btn btn-sm" data-mobnav-rad="14" aria-pressed="false">14px</button>
+              <button type="button" class="btn btn-sm" data-mobnav-rad="24" aria-pressed="false">24px</button>
+              <button type="button" class="btn btn-sm" data-mobnav-rad="999" aria-pressed="true">Kapsul</button>
             </div>
-            <div class="segmented" id="sm-seg-bars" role="group" aria-label="Warna Bilah">
-              <button type="button" data-bar-style="plain" aria-pressed="true">Bilah Polos</button>
-              <button type="button" data-bar-style="color" aria-pressed="false">Berwarna</button>
+          </div>
+          <div class="mobnav-radius-row">
+            <input type="range" class="mobnav-radius-range" id="sm-mobnav-radius-range" min="0" max="36" value="36" aria-label="Slider radius navigasi mobile" />
+            <label class="mobnav-radius-num">
+              <input type="number" id="sm-mobnav-radius-num" min="0" max="999" value="999" aria-label="Radius pixel navigasi mobile" />
+              <span>px</span>
+            </label>
+          </div>
+        </div>
+        <div class="mobnav-sec-head">
+          <strong>Pintasan Prioritas Mobile</strong>
+          <button type="button" class="btn btn-sm" id="sm-btn-reset-mobnav">Reset Default</button>
+        </div>
+        <div class="mobnav-custom-preview" id="sm-mobnav-pin-preview" aria-hidden="true"></div>
+        <div class="mobnav-pin-list" id="sm-mobnav-pin-list"></div>
+        <div class="small muted">Tambah menu lain ke pintasan prioritas:</div>
+        <div class="mobnav-avail-list" id="sm-mobnav-avail-list"></div>
+      </div>
+
+      <div class="sm-box">
+        <div class="sm-head">
+          <strong>Tipografi, Sudut, Kerapatan &amp; Animasi (Motion)</strong>
+          <span class="small muted">Menyesuaikan kenyamanan baca &amp; efek transisi antarmuka</span>
+        </div>
+        <div class="sm-typo-grid">
+          <div class="sm-typo-item">
+            <span class="small muted">Ukuran Teks</span>
+            <div class="segmented" id="sm-seg-text-size" role="group" aria-label="Ukuran Teks">
+              <button type="button" data-text-size-opt="s" aria-pressed="false">S</button>
+              <button type="button" data-text-size-opt="m" aria-pressed="true">M</button>
+              <button type="button" data-text-size-opt="l" aria-pressed="false">L</button>
+              <button type="button" data-text-size-opt="xl" aria-pressed="false">XL</button>
+            </div>
+          </div>
+          <div class="sm-typo-item">
+            <span class="small muted">Sudut Kartu</span>
+            <div class="segmented" id="sm-seg-corners" role="group" aria-label="Sudut Kartu">
+              <button type="button" data-corners-opt="sharp" aria-pressed="false">Tajam</button>
+              <button type="button" data-corners-opt="medium" aria-pressed="true">Sedang</button>
+              <button type="button" data-corners-opt="round" aria-pressed="false">Bulat</button>
+              <button type="button" data-corners-opt="pill" aria-pressed="false">Kapsul</button>
+            </div>
+          </div>
+          <div class="sm-typo-item">
+            <span class="small muted">Kerapatan</span>
+            <div class="segmented" id="sm-seg-density" role="group" aria-label="Kerapatan">
+              <button type="button" data-density-opt="compact" aria-pressed="false">Padat</button>
+              <button type="button" data-density-opt="normal" aria-pressed="true">Normal</button>
+              <button type="button" data-density-opt="spacious" aria-pressed="false">Lega</button>
+            </div>
+          </div>
+          <div class="sm-typo-item">
+            <span class="small muted">Font Judul</span>
+            <div class="segmented" id="sm-seg-hfont" role="group" aria-label="Font Judul">
+              <button type="button" data-heading-font-opt="system" aria-pressed="true">Sistem</button>
+              <button type="button" data-heading-font-opt="rounded" aria-pressed="false">Rounded</button>
+              <button type="button" data-heading-font-opt="serif" aria-pressed="false">Serif</button>
+              <button type="button" data-heading-font-opt="mono" aria-pressed="false">Mono</button>
+            </div>
+          </div>
+          <div class="sm-typo-item">
+            <span class="small muted">Motion / Animasi</span>
+            <div class="segmented" id="sm-seg-motion" role="group" aria-label="Motion">
+              <button type="button" data-motion-opt="smooth" aria-pressed="true">Smooth</button>
+              <button type="button" data-motion-opt="subtle" aria-pressed="false">Halus</button>
+              <button type="button" data-motion-opt="off" aria-pressed="false">Mati</button>
             </div>
           </div>
         </div>
@@ -1393,22 +1563,14 @@
 
       <div class="sm-box">
         <div class="sm-head">
-          <strong>Gaya Tema Visual (10 + 1)</strong>
-          <span class="small muted">Memilih tema mengatur aksen &amp; mode idealnya (tetap bisa diubah afterward)</span>
-        </div>
-        <div class="uistyle-grid" id="sm-uistyle-grid"></div>
-      </div>
-
-      <div class="sm-box">
-        <div class="sm-head">
           <strong>Palet Aksen</strong>
-          <span class="small muted">CSP-safe via <code>CSSStyleSheet</code></span>
+          <span class="small muted">CSP-safe via <code>adoptedStyleSheets</code></span>
         </div>
         <div class="sm-palette-row" id="sm-palette-row"></div>
         <div class="sm-custom-grid hidden" id="sm-custom-box">
           <label><span>Primary</span><input type="color" id="sm-hex-primary" value="#3b82f6" /></label>
           <label><span>Latar (Bg)</span><input type="color" id="sm-hex-bg" value="#0c0f14" /></label>
-          <label><span>Permukaan</span><input type="color" id="sm-hex-surface" value="#171d27" /></label>
+          <label><span>Permukaan</span><input type="color" id="sm-hex-surface" value="#151b24" /></label>
           <label><span>Teks</span><input type="color" id="sm-hex-text" value="#e6edf5" /></label>
         </div>
       </div>
@@ -1419,7 +1581,7 @@
           <span class="small muted">Maks. 20 preset di <code>Saved/ui_style.json</code></span>
         </div>
         <div class="sm-row">
-          <input type="text" id="sm-preset-name" placeholder="Nama preset (mis. Malam Aurora / Siang Aero)" />
+          <input type="text" id="sm-preset-name" placeholder="Nama preset (mis. Malam Aurora / Burgundy V11)" />
           <button type="button" class="btn btn-sm btn-primary" id="sm-btn-save-preset">Simpan Preset</button>
         </div>
         <div class="sm-presets" id="sm-presets-list"></div>

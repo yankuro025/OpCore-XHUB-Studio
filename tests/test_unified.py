@@ -922,9 +922,24 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
                     self.assertEqual(again["active"]["palette"], "custom")
                     self.assertEqual(again["presets"][0]["name"], "Siang Aero")
 
-                # 2b. Verify updated 10 themes + 3 chromes (emerald-notch, cyan-wave, mediline)
+                # 2b. Verify updated 12+1 themes, 4 chromes, 6+1 mobnav, scrollbar, typography & motion
                 body2 = json.dumps({
-                    "active": {"mode": "dark", "uistyle": "cyan-wave", "chrome": "mediline", "palette": "blue"},
+                    "active": {
+                        "mode": "light",
+                        "uistyle": "burgundy-v11",
+                        "chrome": "v11",
+                        "palette": "custom",
+                        "custom": {"primary": "#AbC", "bg": "", "surface": "", "text": ""},
+                        "mobnav": "notch-dock",
+                        "mobnavRadius": 24,
+                        "scrollbar": "left",
+                        "sbfx": "wave-move",
+                        "textSize": "l",
+                        "corners": "round",
+                        "density": "spacious",
+                        "headingFont": "rounded",
+                        "motion": "subtle",
+                    },
                 }).encode("utf-8")
                 req2 = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/ui-style",
@@ -935,14 +950,50 @@ DefinitionBlock ("", "DSDT", 2, "OEM", "GLANDSDT", 0x00000001)
                 with opener.open(req2, timeout=5) as r:
                     saved2 = json.loads(r.read().decode("utf-8"))
                     self.assertTrue(saved2["ok"])
-                    self.assertEqual(saved2["active"]["uistyle"], "cyan-wave")
-                    self.assertEqual(saved2["active"]["chrome"], "mediline")
+                    self.assertEqual(saved2["active"]["uistyle"], "burgundy-v11")
+                    self.assertEqual(saved2["active"]["chrome"], "v11")
+                    self.assertEqual(saved2["active"]["custom"]["primary"], "#aabbcc")
+                    self.assertEqual(saved2["active"]["mobnav"], "notch-dock")
+                    self.assertEqual(saved2["active"]["mobnavRadius"], 24)
+                    self.assertEqual(saved2["active"]["scrollbar"], "left")
+                    self.assertEqual(saved2["active"]["sbfx"], "wave-move")
+                    self.assertEqual(saved2["active"]["textSize"], "l")
+                    self.assertEqual(saved2["active"]["corners"], "round")
+                    self.assertEqual(saved2["active"]["density"], "spacious")
+                    self.assertEqual(saved2["active"]["headingFont"], "rounded")
+                    self.assertEqual(saved2["active"]["motion"], "subtle")
+
+                # 2c. Verify /api/auth/mobnav GET / PUT / DELETE
+                req_pin_put = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/auth/mobnav",
+                    data=json.dumps({"pins": ["hardware", "xhub", "build"]}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="PUT",
+                )
+                with opener.open(req_pin_put, timeout=5) as r:
+                    pin_res = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(pin_res["pins"], ["hardware", "xhub", "build"])
+                with opener.open(f"http://127.0.0.1:{port}/api/auth/mobnav", timeout=5) as r:
+                    pin_get = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(pin_get["pins"], ["hardware", "xhub", "build"])
+                req_pin_del = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/auth/mobnav",
+                    method="DELETE",
+                )
+                with opener.open(req_pin_del, timeout=5) as r:
+                    pin_del = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(pin_del["pins"], ["hardware", "acpi", "kexts", "xhub", "build"])
 
                 # 3. Verify static UI Style Manager assets serve cleanly
                 for asset_path, needle in (
                     ("/", "data-chrome-opt"),
-                    ("/style.css", "emerald-notch"),
+                    ("/", "data-scrollbar-opt"),
+                    ("/style.css", "burgundy-v11"),
+                    ("/style.css", "brass-pine"),
+                    ("/style.css", "data-mobnav=\"notch-dock\""),
                     ("/style-manager.js", "selectUiStyle"),
+                    ("/style-manager.js", "data-uistyle-prev"),
+                    ("/style-manager.js", "data-mobnav-prev"),
                 ):
                     with opener.open(f"http://127.0.0.1:{port}{asset_path}", timeout=5) as r:
                         txt = r.read().decode("utf-8")

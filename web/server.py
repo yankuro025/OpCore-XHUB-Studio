@@ -244,6 +244,8 @@ def make_handler(session: UnifiedSession):
                     })
                 elif path == "/api/ui-style":
                     self._send_json(session.get_ui_style())
+                elif path == "/api/auth/mobnav":
+                    self._send_json({"ok": True, "pins": session.get_ui_style().get("mobnav_pins", [])})
                 elif path == "/api/health":
                     self._send_json({"ok": True, "status": "ready"})
                 else:
@@ -731,6 +733,19 @@ def make_handler(session: UnifiedSession):
                 body = self._read_json()
                 if path == "/api/ui-style":
                     self._send_json(session.save_ui_style(body))
+                elif path == "/api/auth/mobnav":
+                    self._send_json(session.save_mobnav_pins(body.get("pins")))
+                else:
+                    self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, status=400)
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            try:
+                if path == "/api/auth/mobnav":
+                    self._send_json(session.reset_mobnav_pins())
                 else:
                     self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
             except Exception as exc:

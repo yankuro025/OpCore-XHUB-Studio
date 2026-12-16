@@ -2670,11 +2670,44 @@ class UnifiedSession:
     _UI_STYLES = {
         "", "glass", "liquid-glass", "aurora", "y2k-aero", "ios-hig",
         "cyberpunk", "terminal", "spatial", "emerald-notch", "cyan-wave",
+        "brass-pine", "burgundy-v11",
     }
-    _UI_CHROMES = {"floating", "mediline", "classic"}
+    _UI_CHROMES = {"floating", "mediline", "v11", "classic"}
+    _UI_MOBNAVS = {"liquid-glass", "glow-line", "expand-pill", "notch-dock", "bounce-dot", "magnifier", "classic"}
+    _UI_SCROLLBARS = {"hidden", "left", "right"}
+    _UI_SBFX = {"", "wave", "wave-move", "gradient", "dots", "diagonal", "arc"}
+    _UI_TEXT_SIZES = {"s", "m", "l", "xl"}
+    _UI_CORNERS = {"sharp", "medium", "round", "pill"}
+    _UI_DENSITIES = {"compact", "normal", "spacious"}
+    _UI_HFONTS = {"system", "rounded", "serif", "mono"}
+    _UI_MOTIONS = {"smooth", "subtle", "off"}
     _UI_BARS = {"plain", "color"}
     _UI_PALETTES = {"blue", "emerald", "indigo", "rose", "amber", "teal", "slate", "custom"}
-    _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+    _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+    _DEFAULT_MOBNAV_PINS = ["hardware", "acpi", "kexts", "xhub", "build"]
+
+    @classmethod
+    def _clean_mobnav_radius(cls, raw: Any) -> int:
+        if raw in (None, ""):
+            return 999
+        try:
+            n = int(round(float(raw)))
+            return max(0, min(999, n))
+        except (TypeError, ValueError):
+            return 999
+
+    @classmethod
+    def _clean_mobnav_pins(cls, raw: Any) -> List[str]:
+        if not isinstance(raw, list):
+            return []
+        out: List[str] = []
+        seen = set()
+        for item in raw[:30]:
+            s = re.sub(r"[^a-zA-Z0-9_-]", "", str(item or "").strip())[:32]
+            if s and s not in seen:
+                seen.add(s)
+                out.append(s)
+        return out
 
     @classmethod
     def _clean_ui_style_obj(cls, raw: Any) -> Dict[str, Any]:
@@ -2683,37 +2716,37 @@ class UnifiedSession:
 
         def _hex(key: str, default: str = "") -> str:
             val = str(c.get(key) or "").strip()
-            return val.lower() if cls._HEX_COLOR_RE.match(val) else default
+            if not cls._HEX_COLOR_RE.match(val):
+                return default
+            if len(val) == 4:
+                val = "#" + "".join(ch * 2 for ch in val[1:])
+            return val.lower()
 
-        pal = str(d.get("palette") or "blue").strip().lower()
-        if pal not in cls._UI_PALETTES:
-            pal = "blue"
-        mode = str(d.get("mode") or "dark").strip().lower()
-        if mode not in cls._UI_MODES:
-            mode = "dark"
-        uistyle = str(d.get("uistyle") or "").strip().lower()
-        if uistyle not in cls._UI_STYLES:
-            uistyle = ""
-        chrome = str(d.get("chrome") or "floating").strip().lower()
-        if chrome not in cls._UI_CHROMES:
-            chrome = "floating"
-        bars = str(d.get("bars") or "plain").strip().lower()
-        if bars not in cls._UI_BARS:
-            bars = "plain"
+        def _pick(field: str, allowed: set, default: str) -> str:
+            val = str(d.get(field) if d.get(field) is not None else default).strip().lower()
+            return val if val in allowed else default
 
         return {
-            "mode": mode,
-            "palette": pal,
+            "mode": _pick("mode", cls._UI_MODES, "dark"),
+            "palette": _pick("palette", cls._UI_PALETTES, "blue"),
             "custom": {
                 "primary": _hex("primary", "#3b82f6"),
                 "bg": _hex("bg", ""),
                 "surface": _hex("surface", ""),
                 "text": _hex("text", ""),
             },
-            "bars": bars,
-            "sbfx": str(d.get("sbfx") or "")[:32],
-            "uistyle": uistyle,
-            "chrome": chrome,
+            "bars": _pick("bars", cls._UI_BARS, "plain"),
+            "sbfx": _pick("sbfx", cls._UI_SBFX, ""),
+            "uistyle": _pick("uistyle", cls._UI_STYLES, ""),
+            "chrome": _pick("chrome", cls._UI_CHROMES, "floating"),
+            "mobnav": _pick("mobnav", cls._UI_MOBNAVS, "liquid-glass"),
+            "mobnavRadius": cls._clean_mobnav_radius(d.get("mobnavRadius")),
+            "scrollbar": _pick("scrollbar", cls._UI_SCROLLBARS, "hidden"),
+            "textSize": _pick("textSize", cls._UI_TEXT_SIZES, "m"),
+            "corners": _pick("corners", cls._UI_CORNERS, "medium"),
+            "density": _pick("density", cls._UI_DENSITIES, "normal"),
+            "headingFont": _pick("headingFont", cls._UI_HFONTS, "system"),
+            "motion": _pick("motion", cls._UI_MOTIONS, "smooth"),
         }
 
     def get_ui_style(self) -> Dict[str, Any]:
@@ -2730,15 +2763,23 @@ class UnifiedSession:
                             "name": str(p["name"]).strip()[:60],
                             "style": self._clean_ui_style_obj(p.get("style")),
                         })
+                pins = self._clean_mobnav_pins(doc.get("mobnav_pins")) or list(self._DEFAULT_MOBNAV_PINS)
                 return {
                     "ok": True,
                     "active": active,
                     "presets": presets,
+                    "mobnav_pins": pins,
                     "updated_at": str(doc.get("updated_at") or ""),
                 }
             except Exception:
                 pass
-        return {"ok": True, "active": default_active, "presets": [], "updated_at": ""}
+        return {
+            "ok": True,
+            "active": default_active,
+            "presets": [],
+            "mobnav_pins": list(self._DEFAULT_MOBNAV_PINS),
+            "updated_at": "",
+        }
 
     def save_ui_style(self, payload: Any) -> Dict[str, Any]:
         doc = payload if isinstance(payload, dict) else {}
@@ -2757,15 +2798,33 @@ class UnifiedSession:
         else:
             presets = cur["presets"]
 
+        if "mobnav_pins" in doc:
+            pins = self._clean_mobnav_pins(doc.get("mobnav_pins")) or list(self._DEFAULT_MOBNAV_PINS)
+        else:
+            pins = cur.get("mobnav_pins") or list(self._DEFAULT_MOBNAV_PINS)
+
         out = {
             "active": active,
             "presets": presets,
+            "mobnav_pins": pins,
             "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
         self.saved_dir.mkdir(parents=True, exist_ok=True)
         self.ui_style_file.write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
         self.log(
             f"UI Style saved: mode={active['mode']}, style={active['uistyle'] or 'klasik'}, "
-            f"chrome={active['chrome']}, palette={active['palette']} ({len(presets)} preset)"
+            f"chrome={active['chrome']}, mobnav={active['mobnav']}({active['mobnavRadius']}px), "
+            f"palette={active['palette']} ({len(presets)} preset)"
         )
         return {"ok": True, **out}
+
+    def save_mobnav_pins(self, pins: Any) -> Dict[str, Any]:
+        cleaned = self._clean_mobnav_pins(pins)
+        if not cleaned:
+            cleaned = list(self._DEFAULT_MOBNAV_PINS)
+        res = self.save_ui_style({"mobnav_pins": cleaned})
+        return {"ok": True, "pins": res["mobnav_pins"], "updated_at": res["updated_at"]}
+
+    def reset_mobnav_pins(self) -> Dict[str, Any]:
+        res = self.save_ui_style({"mobnav_pins": list(self._DEFAULT_MOBNAV_PINS)})
+        return {"ok": True, "pins": res["mobnav_pins"], "updated_at": res["updated_at"]}

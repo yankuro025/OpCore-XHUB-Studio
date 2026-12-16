@@ -27,17 +27,32 @@ function showToast(msg, level = false) {
 }
 
 // Navigation
-document.querySelectorAll(".nav-item").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".nav-item").forEach((b) => {
-      b.classList.remove("active");
-      b.removeAttribute("aria-current");
-    });
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    btn.setAttribute("aria-current", "page");
-    document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+function switchStudioTab(tabId) {
+  const targetBtn = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
+  const targetPanel = document.getElementById(`tab-${tabId}`);
+  if (!targetBtn || !targetPanel) return;
+  document.querySelectorAll(".nav-item").forEach((b) => {
+    b.classList.remove("active");
+    b.removeAttribute("aria-current");
   });
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+  targetBtn.classList.add("active");
+  targetBtn.setAttribute("aria-current", "page");
+  targetPanel.classList.add("active");
+
+  const mainEl = document.querySelector(".main-content");
+  if (mainEl) {
+    mainEl.classList.remove("page-enter");
+    void mainEl.offsetWidth;
+    mainEl.classList.add("page-enter");
+  }
+  document.getElementById("app-shell")?.classList.remove("nav-open");
+  window.dispatchEvent(new CustomEvent("oxs:tab-changed", { detail: { tab: tabId } }));
+}
+window.switchStudioTab = switchStudioTab;
+
+document.querySelectorAll(".nav-item").forEach((btn) => {
+  btn.addEventListener("click", () => switchStudioTab(btn.dataset.tab));
 });
 
 async function refreshState() {
