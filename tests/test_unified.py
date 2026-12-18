@@ -565,6 +565,56 @@ class TestUnifiedApp(unittest.TestCase):
                 self.assertIsNotNone(mres.aml_path)
                 self.assertTrue(mres.aml_path.is_file())
 
+            # 5. Regression: Audio (layout-id + built-in) and NVMe (built-in + apple_nvme_label=True)
+            # must NOT emit nested `Buffer () { Buffer (One) { 0x00 } }` or raise NameError on is_nvme
+            nvme_dev = pci_cosmetic.PCICosmeticDevice(
+                name="Samsung PM981 NVMe",
+                acpi_path="\\_SB_.PCI0.RP09.PXSX",
+                device_path="PciRoot(0x0)/Pci(0x1D,0x0)/Pci(0x0,0x0)",
+                slot_name="Slot-2",
+                device_type="Non-Volatile memory controller",
+                vendor_id=0x144D,
+                device_id=0xA808,
+                class_code=0x010802,
+                injection_mode="acpi_dsm",
+            )
+            audio_dev = pci_cosmetic.PCICosmeticDevice(
+                name="Intel HD Audio",
+                acpi_path="\\_SB_.PCI0.HDAS",
+                device_path="PciRoot(0x0)/Pci(0x1F,0x3)",
+                slot_name="Built-In",
+                device_type="Audio device",
+                vendor_id=0x8086,
+                device_id=0xA348,
+                class_code=0x040300,
+                injection_mode="acpi_replace",
+                target_device_name="HDEF",
+                layout_id=11,
+            )
+            builtin_dsl, _, _ = pci_cosmetic.generate_pci_cosmetic_dsl(
+                [nvme_dev, audio_dev],
+                darwin_check="osi",
+                apple_nvme_label=True,
+            )
+            self.assertIn("Buffer (One)", builtin_dsl)
+            self.assertFalse(
+                any(
+                    "Buffer (One) { 0x00 }" in ln and "Return" not in ln
+                    for ln in builtin_dsl.splitlines()
+                ),
+                "built-in property must not be nested inside another Buffer ()",
+            )
+            mres_builtin = merge_and_compile_ssdts(
+                sources=[("SSDT-PCICOSM.dsl", builtin_dsl)],
+                output_dir=out_dir / "builtin",
+                iasl_path=iasl_bin,
+                output_name="SSDT-UNIFIED",
+            )
+            self.assertTrue(
+                mres_builtin.success,
+                f"iasl built-in Audio/NVMe compile failed: {mres_builtin.compiler_output}",
+            )
+
     def test_ocat_engine_validate_migrate_audit_and_api(self):
         import plistlib
         from core.ocat_engine import OCATEngine, jsonable_to_plist, plist_to_jsonable

@@ -1288,7 +1288,7 @@ def _render_dsm_block(
         or ("audio" in (dtype or "").lower() and "hdmi" not in (model or "").lower() and "dp" not in (model or "").lower())
         or ("nvme" in (dtype or "").lower() or "non-volatile" in (dtype or "").lower())
     ):
-        entries.append(("built-in", ["Buffer (One) { 0x00 }"]))
+        entries.append(("built-in", ["0x00"]))
     if apple_nvme_spoof:
         entries.append(("io-device-location", ['"SSD"']))
         if not spoof_device_id:
@@ -1319,7 +1319,12 @@ def _render_dsm_block(
     ]
     for idx_e, (kname, buf_lines) in enumerate(entries):
         is_last = idx_e == len(entries) - 1
-        buf_hdr = "Buffer (0x04)" if kname in ("layout-id", "device-id") else "Buffer ()"
+        if kname == "built-in":
+            buf_hdr = "Buffer (One)"
+        elif kname in ("layout-id", "device-id", "vendor-id"):
+            buf_hdr = "Buffer (0x04)"
+        else:
+            buf_hdr = "Buffer ()"
         comma = "" if is_last else ","
         out.append(f'{indent}                "{kname}",')
         out.append(f"{indent}                {buf_hdr}")
@@ -1454,14 +1459,16 @@ def generate_pci_cosmetic_dsl(
     cond = "OSDW ()" if use_osdw else '_OSI ("Darwin")'
     clean_prefix = _sanitize_asl_string(brand_prefix or "").strip()
 
-    def _apply_cosmetic_model(raw_model: str, dev_obj: PCICosmeticDevice) -> str:
-        is_nvme = (
+    def _is_nvme_device(dev_obj: PCICosmeticDevice, raw_model: str = "") -> bool:
+        return (
             (dev_obj.class_code >> 8) == 0x0108
             or "nvme" in (dev_obj.device_type or "").lower()
             or "non-volatile" in (dev_obj.device_type or "").lower()
-            or "nvme" in raw_model.lower()
+            or "nvme" in (raw_model or dev_obj.name or "").lower()
         )
-        if apple_nvme_label and is_nvme:
+
+    def _apply_cosmetic_model(raw_model: str, dev_obj: PCICosmeticDevice) -> str:
+        if apple_nvme_label and _is_nvme_device(dev_obj, raw_model):
             return "Apple SSD Controller"
         if clean_prefix and not raw_model.lower().startswith(clean_prefix.lower()):
             return _sanitize_asl_string(f"{clean_prefix} {raw_model}")
@@ -1473,6 +1480,7 @@ def generate_pci_cosmetic_dsl(
         slot = _sanitize_asl_string(dev.slot_name or "Built-In")
         dtype = _sanitize_asl_string(dev.device_type or "PCI Device")
         model = _apply_cosmetic_model(_sanitize_asl_string(dev.name or "PCI Device"), dev)
+        is_nvme_dev = _is_nvme_device(dev, dev.name or "")
         ven_str = f" [{dev.vendor_id:04X}:{dev.device_id:04X}]" if dev.vendor_id else ""
 
         if dev.injection_mode == "acpi_dsm":
@@ -1485,7 +1493,7 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="        ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
-                    apple_nvme_spoof=(apple_nvme_label and is_nvme),
+                    apple_nvme_spoof=(apple_nvme_label and is_nvme_dev),
                 )
             )
             lines.extend(["    }", ""])
@@ -1539,7 +1547,7 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="            ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
-                    apple_nvme_spoof=(apple_nvme_label and is_nvme),
+                    apple_nvme_spoof=(apple_nvme_label and is_nvme_dev),
                 )
             )
             lines.extend(["        }", "    }", ""])
@@ -1562,7 +1570,7 @@ def generate_pci_cosmetic_dsl(
                 _render_dsm_block(
                     cond, slot, dtype, model, indent="            ",
                     layout_id=dev.layout_id, spoof_device_id=dev.spoof_device_id,
-                    apple_nvme_spoof=(apple_nvme_label and is_nvme),
+                    apple_nvme_spoof=(apple_nvme_label and is_nvme_dev),
                 )
             )
             lines.extend(["        }", "    }", ""])
